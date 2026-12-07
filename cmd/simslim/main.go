@@ -382,8 +382,10 @@ func cmdMeasure(ctx context.Context, cmd *cli.Command) error {
 		return writeJSON(m)
 	}
 	fmt.Printf("%s: %d processes, %s memory footprint (phys_footprint)\n", udid, m.Processes, humanBytes(m.Bytes))
-	if m.SharedCacheUnshared {
-		fmt.Fprintln(os.Stderr, "warning: this simulator's processes do not share the dyld cache (__DATA_CONST); memory is ~4x higher than normal. This is a host macOS issue, not slimming: https://github.com/MobAI-App/simslim/issues/73")
+	if m.DyldCacheMissing {
+		fmt.Fprint(os.Stderr, dyldCacheWarning(m.RuntimeID))
+	} else if m.SharedCacheUnshared {
+		fmt.Fprintln(os.Stderr, "warning: this simulator's processes do not share the dyld cache (__DATA_CONST); memory is ~4x higher than normal. If you just built the dyld cache, reboot the simulator. Otherwise this is a host macOS issue, not slimming: https://github.com/MobAI-App/simslim/issues/73")
 	}
 	return nil
 }
@@ -696,6 +698,7 @@ func cmdBoot(ctx context.Context, cmd *cli.Command) error {
 	// caller informed. Suppressed under --json so machine consumers that read a
 	// combined stdout/stderr stream get clean JSON.
 	if !jsonOutput {
+		warnMissingDyldCache(ctx, device)
 		fmt.Fprintf(os.Stderr, "Booting %s...\n", udid)
 	}
 	tctx, cancel := context.WithTimeout(ctx, simslim.BootTimeout)
@@ -770,6 +773,7 @@ func cmdOn(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	report := simslim.Reporter(func(msg string) { fmt.Fprintln(os.Stderr, msg) })
+	warnMissingDyldCache(ctx, device)
 	tctx, cancel := context.WithTimeout(ctx, simslim.BootTimeout)
 	defer cancel()
 	if noReboot {
@@ -1196,4 +1200,21 @@ func writeJSON(value any) error {
 	encoder := json.NewEncoder(os.Stdout)
 	encoder.SetIndent("", "  ")
 	return encoder.Encode(value)
+}
+
+// warnMissingDyldCache prints how to build the device's runtime's dyld shared
+// cache when this Mac has none. Building it is a host change, so simslim only
+// says how.
+func warnMissingDyldCache(ctx context.Context, d simslim.Device) {
+	if missing, err := simslim.MissingDyldCache(ctx, d.RuntimeID); err == nil && missing {
+		fmt.Fprint(os.Stderr, dyldCacheWarning(d.RuntimeID))
+	}
+}
+
+func dyldCacheWarning(runtimeID string) string {
+	return fmt.Sprintf(`warning: the %s simulator runtime has no dyld shared cache on this Mac, so each simulator process
+loads its own copy of the system libraries and a simulator uses about 10x more memory.
+Build the cache once (about a minute), then reboot the simulators that are already booted:
+  %s
+`, simslim.RuntimeDisplayName(runtimeID), simslim.DyldCacheUpdateCommand(runtimeID))
 }
