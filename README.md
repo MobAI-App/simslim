@@ -8,6 +8,19 @@ https://github.com/user-attachments/assets/f4665e41-43b4-49cd-9388-3da533e9fd7b
 
 *12 slim simulators on a 16 GB M1 Pro, each driven by its own Claude Code agent through MobAI. Stock simulators start thrashing at around 5.*
 
+## Running multiple coding agents?
+
+simslim was originally built for [MobAI](https://mobai.run) to enable parallel mobile app development and testing with AI agents.
+
+With MobAI, you can:
+
+- Give each agent its own simulator and run exploratory testing in parallel.
+- Let agents interact with iOS simulators, Android emulators, and real devices: tap, swipe, type, and inspect the screen.
+- Watch agents interact with their devices in real time.
+- Use Claude Code, Codex, Cursor, or any other MCP-compatible agent.
+
+[Get started with MobAI](https://mobai.run).
+
 ## Numbers
 
 One simulator, booted stock and then slimmed, same device and settle time (M1 Pro, 16 GB):
