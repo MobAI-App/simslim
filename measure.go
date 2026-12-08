@@ -16,6 +16,10 @@ type Measurement struct {
 	Bytes               int64   `json:"bytes"` // summed phys_footprint (compressed + dirty), the number that caps how many sims fit
 	CPU                 float64 `json:"cpu"`   // summed %cpu across the tree (ps's decaying average; can exceed 100 on multicore)
 	SharedCacheUnshared bool    `json:"sharedCacheUnshared,omitempty"`
+	// DyldCacheMissing is a runtime with no dyld shared cache on this Mac
+	// (see MissingDyldCache); RuntimeID names it for DyldCacheUpdateCommand.
+	DyldCacheMissing bool   `json:"dyldCacheMissing,omitempty"`
+	RuntimeID        string `json:"runtimeId,omitempty"`
 }
 
 // sharedCacheUnsharedThreshold is the dirty __DATA_CONST footprint on the
@@ -52,6 +56,10 @@ func Measure(ctx context.Context, udid string) (Measurement, error) {
 
 	m := measureTree(root, snap, footprint)
 	m.SharedCacheUnshared = probeSharedCacheUnshared(ctx, root, snap)
+	if d, err := FindDevice(ctx, udid, ""); err == nil {
+		m.RuntimeID = d.RuntimeID
+		m.DyldCacheMissing, _ = MissingDyldCache(ctx, d.RuntimeID)
+	}
 	return m, nil
 }
 

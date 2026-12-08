@@ -27,6 +27,12 @@ slim boot still runs required core services plus system apps and extensions.
 shared mappings once for every process that maps them. If a host macOS bug
 prevents simulator processes from sharing the dyld cache, `measure` prints a
 warning (see [issue #73](https://github.com/MobAI-App/simslim/issues/73)).
+If the simulator's runtime has no dyld shared cache on this Mac at all, every
+process loads its own copy of the system libraries and a slim simulator uses
+about 10x more memory ([issue #46](https://github.com/MobAI-App/simslim/issues/46)).
+`on`, `boot` and `measure` then print a warning with the command that builds
+it, `xcrun simctl runtime dyld_shared_cache update <runtime>`; simslim does not
+run it for you.
 
 ## Install
 
