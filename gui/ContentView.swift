@@ -449,10 +449,10 @@ private enum TableColumn {
   static let selection: CGFloat = 30
   /// Flexible: takes every spare point, so this is a floor, not a fixed width.
   static let simulatorMin: CGFloat = 140
-  static let runtime: CGFloat = 70
+  static let runtime: CGFloat = 78
   static let boot: CGFloat = 80
   static let services: CGFloat = 130
-  static let disk: CGFloat = 88
+  static let disk: CGFloat = 80
   static let ram: CGFloat = 74
   static let trailing: CGFloat = 28
 }
