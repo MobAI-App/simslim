@@ -515,6 +515,10 @@ func clearDirectoryContents(dataDirectory, target string) error {
 		return err
 	}
 	entries, err := os.ReadDir(target)
+	if os.IsNotExist(err) {
+		// Removed after the Lstat above: there is nothing left to clear.
+		return nil
+	}
 	if err != nil {
 		return err
 	}

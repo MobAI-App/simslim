@@ -2,6 +2,7 @@ package simslim
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -359,4 +360,105 @@ func assertDirectoryEmpty(t *testing.T, path string) {
 	if len(entries) != 0 {
 		t.Errorf("directory %s contains %v, want empty", path, entries)
 	}
+}
+
+// The real clone walks return walkErr unchanged and wrap read failures with %w,
+// so these visitors mirror that shape.
+func TestWalkCloneTreeSkipsDirectoryRemovedDuringWalk(t *testing.T) {
+	paths := newTestCloneFilesystem(t)
+	transient := filepath.Join(paths.cloneDataDirectory, "tmp")
+	writeCloneTestFile(t, filepath.Join(paths.cloneDataDirectory, "Library", "state.plist"), "kept")
+	writeCloneTestFile(t, filepath.Join(transient, "snapshot"), "transient")
+
+	var visited []string
+	err := walkCloneTree(paths.cloneDeviceDirectory, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		visited = append(visited, path)
+		// CoreSimulator replaces data/tmp after the parent listed it but
+		// before the walk opens it.
+		if entry.Name() == "Library" {
+			if err := os.RemoveAll(transient); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk failed on a directory that vanished: %v", err)
+	}
+	if !containsString(visited, filepath.Join(paths.cloneDataDirectory, "Library", "state.plist")) {
+		t.Fatalf("walk stopped before visiting the remaining entries: %v", visited)
+	}
+}
+
+func TestWalkCloneTreeSkipsFileRemovedBeforeItIsRead(t *testing.T) {
+	paths := newTestCloneFilesystem(t)
+	vanishing := filepath.Join(paths.cloneDataDirectory, "tmp", "a.plist")
+	writeCloneTestFile(t, vanishing, "transient")
+	writeCloneTestFile(t, filepath.Join(paths.cloneDataDirectory, "tmp", "b.plist"), "kept")
+
+	var read []string
+	err := walkCloneTree(paths.cloneDeviceDirectory, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		if path == vanishing {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := os.ReadFile(path); err != nil {
+			return fmt.Errorf("read cloned property list %s: %w", path, err)
+		}
+		read = append(read, path)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk failed on a file that vanished: %v", err)
+	}
+	if !containsString(read, filepath.Join(paths.cloneDataDirectory, "tmp", "b.plist")) {
+		t.Fatalf("walk stopped before reading the remaining files: %v", read)
+	}
+}
+
+func TestWalkCloneTreeStillFailsWhenRootIsMissing(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing-device")
+	err := walkCloneTree(missing, func(_ string, _ os.DirEntry, walkErr error) error {
+		return walkErr
+	})
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("walk of a missing clone root error = %v, want not-exist", err)
+	}
+}
+
+func TestWalkCloneTreeKeepsNotExistErrorsForEntriesThatStillExist(t *testing.T) {
+	paths := newTestCloneFilesystem(t)
+	present := filepath.Join(paths.cloneDataDirectory, "Library", "state.plist")
+	writeCloneTestFile(t, present, "present")
+	err := walkCloneTree(paths.cloneDeviceDirectory, func(path string, _ os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if path == present {
+			return fmt.Errorf("inspect source counterpart: %w", os.ErrNotExist)
+		}
+		return nil
+	})
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("walk error = %v, want the visitor's not-exist error", err)
+	}
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }
