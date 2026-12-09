@@ -497,6 +497,11 @@ func allocatedSize(root string) (int64, error) {
 	return total, err
 }
 
+func pathVanished(path string) bool {
+	_, err := os.Lstat(path)
+	return os.IsNotExist(err)
+}
+
 func clearDirectoryContents(dataDirectory, target string) error {
 	if err := requireDescendant(dataDirectory, target); err != nil {
 		return err
@@ -511,11 +516,21 @@ func clearDirectoryContents(dataDirectory, target string) error {
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("refusing to clear non-directory target %s", target)
 	}
+	// CoreSimulator can remove and recreate a transient target (a fresh clone's
+	// data/tmp) after the Lstat above. A target that is gone has nothing left to
+	// clear, so a not-exist failure from here on is only an error while the
+	// target still exists.
 	if err := requireResolvedDescendant(dataDirectory, target); err != nil {
+		if pathVanished(target) {
+			return nil
+		}
 		return err
 	}
 	entries, err := os.ReadDir(target)
 	if err != nil {
+		if pathVanished(target) {
+			return nil
+		}
 		return err
 	}
 	for _, entry := range entries {

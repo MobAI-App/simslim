@@ -385,6 +385,9 @@ func rebaseClonePropertyLists(paths cloneFilesystem) error {
 		if walkErr != nil {
 			return walkErr
 		}
+		if isClonedTransientDirectory(paths, path, entry) {
+			return filepath.SkipDir
+		}
 		if !entry.Type().IsRegular() || !strings.EqualFold(filepath.Ext(path), ".plist") {
 			return nil
 		}
@@ -585,6 +588,9 @@ func rebaseCloneSymlinks(paths cloneFilesystem) error {
 		if walkErr != nil {
 			return walkErr
 		}
+		if isClonedTransientDirectory(paths, path, entry) {
+			return filepath.SkipDir
+		}
 		if entry.Type()&os.ModeSymlink == 0 {
 			return nil
 		}
@@ -628,6 +634,16 @@ func rebaseCloneSymlinks(paths cloneFilesystem) error {
 	})
 }
 
+// isClonedTransientDirectory reports the clone's data/tmp directory. The clone
+// walks skip it: sanitizeClonedDeviceAt empties it before they run, so there is
+// nothing in it to rebase or verify, and CoreSimulator recreates it right after
+// `simctl clone` returns, so it can vanish between being listed and being read.
+// Only a real directory is skipped, because SkipDir on a file would skip the
+// rest of data/.
+func isClonedTransientDirectory(paths cloneFilesystem, path string, entry os.DirEntry) bool {
+	return entry.IsDir() && path == filepath.Join(paths.cloneDataDirectory, "tmp")
+}
+
 func rebasePath(path, sourceRoot, cloneRoot string) (string, bool) {
 	relative, err := filepath.Rel(filepath.Clean(sourceRoot), filepath.Clean(path))
 	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
@@ -666,6 +682,9 @@ func verifyCloneIndependence(paths cloneFilesystem) error {
 	return filepath.WalkDir(paths.cloneDeviceDirectory, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
+		}
+		if isClonedTransientDirectory(paths, path, entry) {
+			return filepath.SkipDir
 		}
 		if entry.Type()&os.ModeSymlink != 0 {
 			target, err := os.Readlink(path)

@@ -360,3 +360,74 @@ func assertDirectoryEmpty(t *testing.T, path string) {
 		t.Errorf("directory %s contains %v, want empty", path, entries)
 	}
 }
+
+// CoreSimulator recreates the clone's data/tmp right after `simctl clone`, so
+// the clone walks must not read it. sanitizeClonedDeviceAt has already emptied
+// it, and anything a booted clone writes there later is transient.
+func TestCloneWalksSkipClonedTmpDirectory(t *testing.T) {
+	paths := newTestCloneFilesystem(t)
+	sourceState := filepath.Join(paths.sourceDataDirectory, "Library", "state")
+	writeCloneTestFile(t, sourceState, "source state")
+	tmpLink := filepath.Join(paths.cloneDataDirectory, "tmp", "source-link")
+	mustMkdirAll(t, filepath.Dir(tmpLink))
+	if err := os.Symlink(sourceState, tmpLink); err != nil {
+		t.Fatal(err)
+	}
+	tmpPlist := filepath.Join(paths.cloneDataDirectory, "tmp", "state.plist")
+	writeCloneTestFile(t, tmpPlist, "file://"+sourceState)
+
+	if err := verifyCloneIndependence(paths); err != nil {
+		t.Fatalf("verifyCloneIndependence() read data/tmp: %v", err)
+	}
+	if err := rebaseCloneSymlinks(paths); err != nil {
+		t.Fatal(err)
+	}
+	assertSymlinkTarget(t, tmpLink, sourceState)
+	if err := rebaseClonePropertyLists(paths); err != nil {
+		t.Fatal(err)
+	}
+	contents, err := os.ReadFile(tmpPlist)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(contents) != "file://"+sourceState {
+		t.Fatalf("rebaseClonePropertyLists() rewrote data/tmp: %q", contents)
+	}
+}
+
+// Library/Caches is repopulated once the clone boots, so the final
+// independence check must still walk it.
+func TestVerifyCloneIndependenceStillWalksLibraryCaches(t *testing.T) {
+	paths := newTestCloneFilesystem(t)
+	sourceState := filepath.Join(paths.sourceDataDirectory, "Library", "state")
+	writeCloneTestFile(t, sourceState, "source state")
+	link := filepath.Join(paths.cloneDataDirectory, "Library", "Caches", "source-link")
+	mustMkdirAll(t, filepath.Dir(link))
+	if err := os.Symlink(sourceState, link); err != nil {
+		t.Fatal(err)
+	}
+
+	err := verifyCloneIndependence(paths)
+	if err == nil || !strings.Contains(err.Error(), "source simulator") {
+		t.Fatalf("verifyCloneIndependence() error = %v, want source-link rejection in Library/Caches", err)
+	}
+}
+
+// SkipDir on a file skips the rest of its parent, so a data/tmp that is not a
+// directory must not hide the entries after it.
+func TestVerifyCloneIndependenceWalksPastNonDirectoryTmp(t *testing.T) {
+	paths := newTestCloneFilesystem(t)
+	writeCloneTestFile(t, filepath.Join(paths.cloneDataDirectory, "tmp"), "not a directory")
+	sourceState := filepath.Join(paths.sourceDataDirectory, "Library", "state")
+	writeCloneTestFile(t, sourceState, "source state")
+	link := filepath.Join(paths.cloneDataDirectory, "var", "source-link")
+	mustMkdirAll(t, filepath.Dir(link))
+	if err := os.Symlink(sourceState, link); err != nil {
+		t.Fatal(err)
+	}
+
+	err := verifyCloneIndependence(paths)
+	if err == nil || !strings.Contains(err.Error(), "source simulator") {
+		t.Fatalf("verifyCloneIndependence() error = %v, want the link after data/tmp rejected", err)
+	}
+}
