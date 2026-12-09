@@ -2,7 +2,6 @@ package simslim
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -362,103 +361,73 @@ func assertDirectoryEmpty(t *testing.T, path string) {
 	}
 }
 
-// The real clone walks return walkErr unchanged and wrap read failures with %w,
-// so these visitors mirror that shape.
-func TestWalkCloneTreeSkipsDirectoryRemovedDuringWalk(t *testing.T) {
+// CoreSimulator recreates the clone's data/tmp right after `simctl clone`, so
+// the clone walks must not read it. sanitizeClonedDeviceAt has already emptied
+// it, and anything a booted clone writes there later is transient.
+func TestCloneWalksSkipClonedTmpDirectory(t *testing.T) {
 	paths := newTestCloneFilesystem(t)
-	transient := filepath.Join(paths.cloneDataDirectory, "tmp")
-	writeCloneTestFile(t, filepath.Join(paths.cloneDataDirectory, "Library", "state.plist"), "kept")
-	writeCloneTestFile(t, filepath.Join(transient, "snapshot"), "transient")
+	sourceState := filepath.Join(paths.sourceDataDirectory, "Library", "state")
+	writeCloneTestFile(t, sourceState, "source state")
+	tmpLink := filepath.Join(paths.cloneDataDirectory, "tmp", "source-link")
+	mustMkdirAll(t, filepath.Dir(tmpLink))
+	if err := os.Symlink(sourceState, tmpLink); err != nil {
+		t.Fatal(err)
+	}
+	tmpPlist := filepath.Join(paths.cloneDataDirectory, "tmp", "state.plist")
+	writeCloneTestFile(t, tmpPlist, "file://"+sourceState)
 
-	var visited []string
-	err := walkCloneTree(paths.cloneDeviceDirectory, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		visited = append(visited, path)
-		// CoreSimulator replaces data/tmp after the parent listed it but
-		// before the walk opens it.
-		if entry.Name() == "Library" {
-			if err := os.RemoveAll(transient); err != nil {
-				t.Fatal(err)
-			}
-		}
-		return nil
-	})
+	if err := verifyCloneIndependence(paths); err != nil {
+		t.Fatalf("verifyCloneIndependence() read data/tmp: %v", err)
+	}
+	if err := rebaseCloneSymlinks(paths); err != nil {
+		t.Fatal(err)
+	}
+	assertSymlinkTarget(t, tmpLink, sourceState)
+	if err := rebaseClonePropertyLists(paths); err != nil {
+		t.Fatal(err)
+	}
+	contents, err := os.ReadFile(tmpPlist)
 	if err != nil {
-		t.Fatalf("walk failed on a directory that vanished: %v", err)
+		t.Fatal(err)
 	}
-	if !containsString(visited, filepath.Join(paths.cloneDataDirectory, "Library", "state.plist")) {
-		t.Fatalf("walk stopped before visiting the remaining entries: %v", visited)
+	if string(contents) != "file://"+sourceState {
+		t.Fatalf("rebaseClonePropertyLists() rewrote data/tmp: %q", contents)
 	}
 }
 
-func TestWalkCloneTreeSkipsFileRemovedBeforeItIsRead(t *testing.T) {
+// Library/Caches is repopulated once the clone boots, so the final
+// independence check must still walk it.
+func TestVerifyCloneIndependenceStillWalksLibraryCaches(t *testing.T) {
 	paths := newTestCloneFilesystem(t)
-	vanishing := filepath.Join(paths.cloneDataDirectory, "tmp", "a.plist")
-	writeCloneTestFile(t, vanishing, "transient")
-	writeCloneTestFile(t, filepath.Join(paths.cloneDataDirectory, "tmp", "b.plist"), "kept")
-
-	var read []string
-	err := walkCloneTree(paths.cloneDeviceDirectory, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if !entry.Type().IsRegular() {
-			return nil
-		}
-		if path == vanishing {
-			if err := os.Remove(path); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if _, err := os.ReadFile(path); err != nil {
-			return fmt.Errorf("read cloned property list %s: %w", path, err)
-		}
-		read = append(read, path)
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("walk failed on a file that vanished: %v", err)
+	sourceState := filepath.Join(paths.sourceDataDirectory, "Library", "state")
+	writeCloneTestFile(t, sourceState, "source state")
+	link := filepath.Join(paths.cloneDataDirectory, "Library", "Caches", "source-link")
+	mustMkdirAll(t, filepath.Dir(link))
+	if err := os.Symlink(sourceState, link); err != nil {
+		t.Fatal(err)
 	}
-	if !containsString(read, filepath.Join(paths.cloneDataDirectory, "tmp", "b.plist")) {
-		t.Fatalf("walk stopped before reading the remaining files: %v", read)
+
+	err := verifyCloneIndependence(paths)
+	if err == nil || !strings.Contains(err.Error(), "source simulator") {
+		t.Fatalf("verifyCloneIndependence() error = %v, want source-link rejection in Library/Caches", err)
 	}
 }
 
-func TestWalkCloneTreeStillFailsWhenRootIsMissing(t *testing.T) {
-	missing := filepath.Join(t.TempDir(), "missing-device")
-	err := walkCloneTree(missing, func(_ string, _ os.DirEntry, walkErr error) error {
-		return walkErr
-	})
-	if !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("walk of a missing clone root error = %v, want not-exist", err)
-	}
-}
-
-func TestWalkCloneTreeKeepsNotExistErrorsForEntriesThatStillExist(t *testing.T) {
+// SkipDir on a file skips the rest of its parent, so a data/tmp that is not a
+// directory must not hide the entries after it.
+func TestVerifyCloneIndependenceWalksPastNonDirectoryTmp(t *testing.T) {
 	paths := newTestCloneFilesystem(t)
-	present := filepath.Join(paths.cloneDataDirectory, "Library", "state.plist")
-	writeCloneTestFile(t, present, "present")
-	err := walkCloneTree(paths.cloneDeviceDirectory, func(path string, _ os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if path == present {
-			return fmt.Errorf("inspect source counterpart: %w", os.ErrNotExist)
-		}
-		return nil
-	})
-	if !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("walk error = %v, want the visitor's not-exist error", err)
+	writeCloneTestFile(t, filepath.Join(paths.cloneDataDirectory, "tmp"), "not a directory")
+	sourceState := filepath.Join(paths.sourceDataDirectory, "Library", "state")
+	writeCloneTestFile(t, sourceState, "source state")
+	link := filepath.Join(paths.cloneDataDirectory, "var", "source-link")
+	mustMkdirAll(t, filepath.Dir(link))
+	if err := os.Symlink(sourceState, link); err != nil {
+		t.Fatal(err)
 	}
-}
 
-func containsString(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
+	err := verifyCloneIndependence(paths)
+	if err == nil || !strings.Contains(err.Error(), "source simulator") {
+		t.Fatalf("verifyCloneIndependence() error = %v, want the link after data/tmp rejected", err)
 	}
-	return false
 }

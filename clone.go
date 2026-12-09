@@ -3,9 +3,7 @@ package simslim
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -383,9 +381,12 @@ func rebaseClonePropertyLists(paths cloneFilesystem) error {
 	}
 	source := []byte(paths.sourceUDID)
 	clone := []byte(paths.cloneUDID)
-	return walkCloneTree(paths.cloneDeviceDirectory, func(path string, entry os.DirEntry, walkErr error) error {
+	return filepath.WalkDir(paths.cloneDeviceDirectory, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
+		}
+		if isClonedTransientDirectory(paths, path, entry) {
+			return filepath.SkipDir
 		}
 		if !entry.Type().IsRegular() || !strings.EqualFold(filepath.Ext(path), ".plist") {
 			return nil
@@ -583,9 +584,12 @@ func resetClonedGeneratedPathStateAt(dataDirectory string) error {
 }
 
 func rebaseCloneSymlinks(paths cloneFilesystem) error {
-	return walkCloneTree(paths.cloneDeviceDirectory, func(path string, entry os.DirEntry, walkErr error) error {
+	return filepath.WalkDir(paths.cloneDeviceDirectory, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
+		}
+		if isClonedTransientDirectory(paths, path, entry) {
+			return filepath.SkipDir
 		}
 		if entry.Type()&os.ModeSymlink == 0 {
 			return nil
@@ -630,25 +634,14 @@ func rebaseCloneSymlinks(paths cloneFilesystem) error {
 	})
 }
 
-// walkCloneTree walks a freshly cloned device directory. CoreSimulator keeps
-// recreating transient entries (data/tmp in particular) right after
-// `simctl clone` returns, so an entry listed by its parent can be gone by the
-// time the walk opens or reads it. An entry that no longer exists has nothing
-// left to rebase or to link into the source, so it is skipped instead of
-// failing the clone. The root itself must still exist.
-func walkCloneTree(root string, visit fs.WalkDirFunc) error {
-	return filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
-		err := visit(path, entry, walkErr)
-		if err != nil && path != root && errors.Is(err, fs.ErrNotExist) && cloneEntryVanished(path) {
-			return nil
-		}
-		return err
-	})
-}
-
-func cloneEntryVanished(path string) bool {
-	_, err := os.Lstat(path)
-	return errors.Is(err, fs.ErrNotExist)
+// isClonedTransientDirectory reports the clone's data/tmp directory. The clone
+// walks skip it: sanitizeClonedDeviceAt empties it before they run, so there is
+// nothing in it to rebase or verify, and CoreSimulator recreates it right after
+// `simctl clone` returns, so it can vanish between being listed and being read.
+// Only a real directory is skipped, because SkipDir on a file would skip the
+// rest of data/.
+func isClonedTransientDirectory(paths cloneFilesystem, path string, entry os.DirEntry) bool {
+	return entry.IsDir() && path == filepath.Join(paths.cloneDataDirectory, "tmp")
 }
 
 func rebasePath(path, sourceRoot, cloneRoot string) (string, bool) {
@@ -686,9 +679,12 @@ func replaceSymlink(path, target string) error {
 }
 
 func verifyCloneIndependence(paths cloneFilesystem) error {
-	return walkCloneTree(paths.cloneDeviceDirectory, func(path string, entry os.DirEntry, walkErr error) error {
+	return filepath.WalkDir(paths.cloneDeviceDirectory, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
+		}
+		if isClonedTransientDirectory(paths, path, entry) {
+			return filepath.SkipDir
 		}
 		if entry.Type()&os.ModeSymlink != 0 {
 			target, err := os.Readlink(path)
