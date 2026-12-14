@@ -50,7 +50,9 @@ exit 0
 }
 
 func newTestWatcher(slim slimStrategy, report Reporter) *watcher {
-	return &watcher{report: report, slim: slim, passes: map[string]*slimPass{}, seeded: map[string]bool{}}
+	w := newWatcher(Profile{}, report, nil, slim)
+	w.preslim = nil
+	return w
 }
 
 // TestWatchSlimsEachBootedDeviceOnce verifies the scan slims a booted device
@@ -190,7 +192,7 @@ func TestWatchWaitsForInFlightSlims(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	returned := make(chan error, 1)
-	go func() { returned <- watch(ctx, Profile{}, time.Millisecond, nil, nil, fake) }()
+	go func() { returned <- watch(ctx, Profile{}, WatchOptions{Interval: time.Millisecond}, fake) }()
 
 	<-started
 	cancel()

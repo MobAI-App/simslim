@@ -55,6 +55,8 @@ const (
 	WatchFailed            = "failed"              // the pass failed; the next scan retries it
 	WatchStopped           = "stopped"             // the device shut down, so its pass was cancelled
 	WatchSlimmedBeforeBoot = "slimmed_before_boot" // disables were written into a shut-down device's store
+	WatchEnabled           = "enabled"             // on demand: an app needed a slimmed daemon, and watch started it
+	WatchEnableFailed      = "enable_failed"       // on demand: starting that daemon failed; a later request retries it
 )
 
 // WatchEvent is the stable, machine-readable form of a watcher log line.
@@ -63,20 +65,43 @@ type WatchEvent struct {
 	UDID     string `json:"udid"`
 	Set      string `json:"set"`
 	Services int    `json:"services,omitempty"` // disables written, for slimmed_before_boot
-	Error    string `json:"error,omitempty"`    // for failed
+	Error    string `json:"error,omitempty"`    // for failed and enable_failed
+	Label    string `json:"label,omitempty"`    // the daemon started, for enabled and enable_failed
+	Service  string `json:"service,omitempty"`  // the Mach service the app asked for
+	App      string `json:"app,omitempty"`      // the bundle ID of the app that asked
+	NextBoot bool   `json:"nextBoot,omitempty"` // enabled, but launchd only starts it at the next boot
+}
+
+// WatchOptions configures WatchWithOptions. The zero value behaves as Watch
+// with the default interval and no progress or events.
+type WatchOptions struct {
+	Interval time.Duration    // how often to rescan; DefaultWatchInterval when zero
+	Report   Reporter         // progress lines
+	Events   func(WatchEvent) // every WatchEvent, possibly from several goroutines at once
+	// OnDemand starts a slimmed daemon an app fails to reach and keeps it for the run;
+	// connections the app made before may only recover on relaunch (see WatchEnabled).
+	OnDemand bool
 }
 
 // WatchWithEvents is Watch that also hands every WatchEvent to events, which
 // may be called from several goroutines at once. A nil events behaves as Watch.
 func WatchWithEvents(ctx context.Context, p Profile, interval time.Duration, report Reporter, events func(WatchEvent)) error {
-	return watch(ctx, p, interval, report, events, EnableSlimNoReboot)
+	return WatchWithOptions(ctx, p, WatchOptions{Interval: interval, Report: report, Events: events})
 }
 
-func watch(ctx context.Context, p Profile, interval time.Duration, report Reporter, events func(WatchEvent), slim slimStrategy) error {
+// WatchWithOptions is Watch configured by opts, which can also turn on
+// on-demand mode.
+func WatchWithOptions(ctx context.Context, p Profile, opts WatchOptions) error {
+	return watch(ctx, p, opts, EnableSlimNoReboot)
+}
+
+func watch(ctx context.Context, p Profile, opts WatchOptions, slim slimStrategy) error {
+	interval := opts.Interval
 	if interval <= 0 {
 		interval = DefaultWatchInterval
 	}
-	w := &watcher{p: p, report: report, events: events, slim: slim, preslim: preslimDevice, passes: map[string]*slimPass{}, seeded: map[string]bool{}}
+	w := newWatcher(p, opts.Report, opts.Events, slim)
+	w.onDemand = opts.OnDemand
 	// The CLI exits right after this returns, but an importer keeps running, so
 	// no slim may outlive the call. A cancelled ctx aborts an in-flight slim
 	// inside its next simctl call, which keeps the wait short.
@@ -244,12 +269,36 @@ type watcher struct {
 	mu      sync.Mutex
 	passes  map[string]*slimPass
 	seeded  map[string]bool
+	// On demand: the followed UDIDs and the daemons apps needed, also under mu.
+	onDemand  bool
+	followers map[string]context.CancelFunc
+	learned   map[string]bool
+
+	// On-demand plumbing, fields so tests can substitute fakes.
+	pollInterval time.Duration
+	machServices func(ctx context.Context, runtimeID string) (map[string]string, error)
+	start        func(ctx context.Context, d Device, labels []string) (notStarted []string, err error)
+	apps         func(ctx context.Context, d Device) (map[int]string, error) // running apps by pid
+	appPath      func(pid int) (string, error)                               // a pid's executable on the host
+	servicesMu   sync.Mutex
+	serviceMaps  map[string]map[string]string // Mach service to label, per runtime ID
+}
+
+func newWatcher(p Profile, report Reporter, events func(WatchEvent), slim slimStrategy) *watcher {
+	return &watcher{
+		p: p, report: report, events: events, slim: slim, preslim: preslimDevice,
+		passes: map[string]*slimPass{}, seeded: map[string]bool{},
+		followers: map[string]context.CancelFunc{}, learned: map[string]bool{},
+		pollInterval: onDemandPollInterval, machServices: runtimeMachServices, start: startOnDemand, apps: runningApps, appPath: hostProcessPath,
+	}
 }
 
 // slimPass is one boot's after-boot slim. Its cancel stops it once that boot
-// ends, so it cannot keep retrying into the device's next boot.
+// ends, so it cannot keep retrying into the device's next boot; done is closed
+// once the pass has returned.
 type slimPass struct {
 	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 func (w *watcher) emit(e WatchEvent) {
@@ -280,6 +329,9 @@ func (w *watcher) scan(ctx context.Context) {
 		w.mu.Lock()
 		delete(w.seeded, d.UDID)
 		w.mu.Unlock()
+		if w.onDemand {
+			w.follow(ctx, d)
+		}
 		pctx, pass := w.claim(ctx, d.UDID)
 		if pass == nil {
 			continue
@@ -287,10 +339,11 @@ func (w *watcher) scan(ctx context.Context) {
 		w.wg.Add(1)
 		go func(d Device) {
 			defer w.wg.Done()
+			defer close(pass.done)
 			defer pass.cancel()
 			w.report.report(fmt.Sprintf("watch: slimming %s (set %s)", d.UDID, d.Set))
 			w.emit(WatchEvent{Event: WatchSlimming, UDID: d.UDID, Set: d.Set})
-			_, err := w.slim(pctx, d.Set, d.UDID, w.p, prefixed(w.report, d.UDID))
+			_, err := w.slim(pctx, d.Set, d.UDID, w.profile(), prefixed(w.report, d.UDID))
 			w.finish(d, pass, err)
 		}(d)
 	}
@@ -312,7 +365,7 @@ func (w *watcher) seed(d Device) {
 	if w.seeded[d.UDID] {
 		return
 	}
-	n, err := w.preslim(d, w.p)
+	n, err := w.preslim(d, w.profileLocked())
 	if err != nil {
 		w.report.report(fmt.Sprintf("watch: %s: slim before boot: %v", d.UDID, err))
 		return
@@ -362,7 +415,7 @@ func (w *watcher) claim(ctx context.Context, udid string) (context.Context, *sli
 		return nil, nil
 	}
 	pctx, cancel := context.WithCancel(ctx)
-	pass := &slimPass{cancel: cancel}
+	pass := &slimPass{cancel: cancel, done: make(chan struct{})}
 	w.passes[udid] = pass
 	return pctx, pass
 }
@@ -388,16 +441,22 @@ func (w *watcher) prune(devices []Device) {
 			delete(w.seeded, udid)
 		}
 	}
+	for udid := range w.followers {
+		if !listed[udid] {
+			w.unfollow(udid)
+		}
+	}
 }
 
 // forget ends a device's boot: its pass, if still running, is cancelled, and
-// its next boot gets a pass of its own.
+// its next boot gets a pass of its own, and a log follower of its own.
 func (w *watcher) forget(udid string) {
 	w.mu.Lock()
 	if pass := w.passes[udid]; pass != nil {
 		pass.cancel()
 		delete(w.passes, udid)
 	}
+	w.unfollow(udid)
 	w.mu.Unlock()
 }
 

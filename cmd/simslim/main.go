@@ -851,20 +851,24 @@ func cmdWatch(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
+	opts := simslim.WatchOptions{Interval: cmd.Duration("interval"), OnDemand: cmd.Bool("on-demand")}
 	if cmd.Bool("json") {
 		var mu sync.Mutex
 		encoder := json.NewEncoder(os.Stdout)
-		events := func(e simslim.WatchEvent) {
+		opts.Events = func(e simslim.WatchEvent) {
 			mu.Lock()
 			defer mu.Unlock()
 			_ = encoder.Encode(e)
 		}
-		return simslim.WatchWithEvents(ctx, p, cmd.Duration("interval"), nil, events)
+		return simslim.WatchWithOptions(ctx, p, opts)
 	}
-	report := simslim.Reporter(func(msg string) { fmt.Fprintln(os.Stderr, msg) })
+	opts.Report = func(msg string) { fmt.Fprintln(os.Stderr, msg) }
 	sets := append([]string{"default", "testing"}, simslim.ExtraDeviceSetTokens()...)
 	fmt.Fprintf(os.Stderr, "Watching device sets [%s]; slimming each simulator before it boots where its runtime allows, and no-reboot as it boots. Ctrl-C to stop.\n", strings.Join(sets, ", "))
-	return simslim.Watch(ctx, p, cmd.Duration("interval"), report)
+	if opts.OnDemand {
+		fmt.Fprintln(os.Stderr, "On demand: a slimmed daemon an app asks for is started right away and kept on for the rest of this watch.")
+	}
+	return simslim.WatchWithOptions(ctx, p, opts)
 }
 
 func cmdOff(ctx context.Context, cmd *cli.Command) error {
@@ -1129,6 +1133,10 @@ COMMANDS
       --except ids     Leave these categories enabled (comma-separated)
       --keep labels    Keep these individual daemons running (comma-separated)
       --interval dur   How often to rescan for booting simulators (default 3s)
+      --on-demand      When an app asks for a daemon the profile turned off,
+                       start it in the running simulator and keep it on for
+                       the rest of the run; new requests reach it, objects
+                       created before may need the app relaunched
       --json           One JSON object per event on stdout, a stable interface
                        for wrappers: wait for "slimmed" after a boot before
                        enabling services on it

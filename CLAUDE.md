@@ -121,6 +121,19 @@ Each boot's after-boot pass has its own cancel (`slimPass`), called when the
 device shuts down or is deleted, so a pass never retries into the next boot; a
 superseded pass reports `stopped`, never `slimmed`. `WatchWithEvents` emits
 `WatchEvent`s, which `watch --json` prints one per line as a stable contract.
+`on_demand.go` (`watch --on-demand`, `WatchOptions.OnDemand`) follows each
+booted device's host `launchd.log` (beside `disabled.plist`; appended across
+boots and rotated by rename) for failed Mach lookups (error 3) from
+`UIKitApplication:` pids whose host executable is in the device's
+`data/Containers/Bundle/Application` only, never a built-in app (seeded from
+`launchctl list` when it starts, then spawn/exit lines;
+`onDemandIgnoredServices` drops lookups every app makes). It maps the service to
+its slimmable label through the runtime's job plists' `MachServices` and starts
+each poll's labels with one `startServices` call in a goroutine, so the log
+keeps being read. The label goes into the watcher's in-memory `learned` set,
+which `profile()` adds to `Keep` for every later slim and seed of the run. The
+start waits for the boot's in-flight pass (`slimPass.done`), which captured the
+profile before the label was learned.
 
 **Live enable/disable.** `live.go` holds `EnableServices`/`DisableServices`
 (`simslim enable`/`disable`), which act on a booted simulator only and keep no

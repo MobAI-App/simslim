@@ -403,7 +403,58 @@ leaves the device alone until it shuts down), `failed` (with `error`; the next
 scan retries), `stopped` (the device shut down mid-pass, so the pass was
 cancelled), or `slimmed_before_boot` (with `services`, the disables written into
 a shut-down device's store). Boot the device, wait for its `slimmed` (or
-`failed`), then call `enable`.
+`failed`), then call `enable`. With `--on-demand` there are two more events,
+described below.
+
+### Starting a slimmed daemon when an app needs it
+
+`simslim watch --on-demand` turns a slimmed daemon back on as soon as an app
+asks for it, without a reboot. Watch follows each booted simulator's
+`launchd.log`. When an app's Mach lookup fails because the daemon behind that
+service is one the profile turned off, watch starts that daemon in the running
+simulator:
+
+```sh
+simslim watch --on-demand
+# watch: <udid>: com.example.app asked for com.apple.storekitd, which slimming turned off; starting com.apple.storekitd and keeping it on for the rest of this watch
+# watch: <udid>: started com.apple.storekitd
+```
+
+- The request that hit the missing daemon has already failed. A new request
+  reaches the daemon about a second after watch starts it. An object the app
+  created while the daemon was down, such as a long-lived `EKEventStore` or
+  `CNContactStore`, keeps failing until the app is relaunched; after that it
+  works.
+- Only apps you installed count: a process whose executable is in the
+  device's own bundle container. The system daemons that stay on, the built-in
+  apps and the system's UI services ask for slimmed services all the time, and
+  reacting to them would quietly undo the profile.
+- Apps already running when watch first sees the device are read from
+  launchd, so they are followed too.
+- Lookups that every app makes at launch are not a sign it needs the daemon
+  and are ignored: any SwiftUI app asks for `uiintelligencesupport.agent`.
+- The daemons an app asks for within one read of the log start together, in
+  the background, so a slow start never holds up the next one.
+- Watch starts only the daemon that registers the service, never the rest of
+  its category.
+- A daemon started this way stays on for the rest of the run: every later
+  slim, before or after boot, on any device, keeps it. Nothing is written to
+  disk or to a profile. To keep it for good, add it with `--keep` or
+  `simslim enable <udid> <label> --save profile.json`.
+- Devices that are already booted, or were slimmed before boot earlier in the
+  run, are not changed ahead of time. Each one starts the daemon itself the
+  first time one of its apps fails to reach it.
+
+Under `--json`, a daemon started this way is an `enabled` event, and a start
+that failed is `enable_failed` (with `error`; the app's next request retries it,
+up to three times per boot). Both carry `label` (the daemon), `service` (the
+Mach service the app asked for) and `app` (its bundle ID). `enabled` adds
+`"nextBoot": true` when launchd lifted the override but will only start the
+daemon at the next boot:
+
+```json
+{"event":"enabled","udid":"…","set":"default","label":"com.apple.storekitd","service":"com.apple.storekitd","app":"com.example.app"}
+```
 
 ## Disk cleanup
 
