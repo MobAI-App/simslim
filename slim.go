@@ -28,9 +28,26 @@ func (r Reporter) report(msg string) {
 // slow phase reports progress so the caller can show the user that a
 // multi-minute reconfigure is still working.
 func ensure(ctx context.Context, set, udid string, desired map[string]bool, report Reporter) (changed bool, err error) {
+	return ensureDevice(ctx, set, udid, desired, report, false)
+}
+
+// ensureDevice is ensure; unless keepAuto, it first takes `simslim auto` off the device, so `on`,
+// `off` and a clone's repair never leave on-demand jobs behind.
+func ensureDevice(ctx context.Context, set, udid string, desired map[string]bool, report Reporter, keepAuto bool) (changed bool, err error) {
 	d, err := FindDevice(ctx, udid, set)
 	if err != nil {
 		return false, err
+	}
+	if !keepAuto && AutoEnabled(d) {
+		if err := removeAuto(ctx, d, report); err != nil {
+			return false, err
+		}
+		d.State = "Shutdown"
+		defer func() {
+			if err == nil {
+				changed = true
+			}
+		}()
 	}
 	desired = desiredForDevice(d, desired)
 	persistent := d.SupportsPersistentOverrides()
@@ -223,6 +240,9 @@ func EnableSlimNoReboot(ctx context.Context, set, udid string, p Profile, report
 	if err != nil {
 		return false, err
 	}
+	if AutoEnabled(d) {
+		return false, ErrAutoEnabled
+	}
 	desired := p.DesiredForDevice(d)
 	report.report("Booting the simulator (a first boot can take up to a minute)...")
 	if err := BootAndWait(ctx, set, udid); err != nil {
@@ -329,7 +349,8 @@ type Status struct {
 	ManagedDisabled int  `json:"managedDisabled"` // managed labels currently disabled
 	ManagedTotal    int  `json:"managedTotal"`    // size of the managed universe
 	Booted          bool `json:"booted"`
-	Persistent      bool `json:"persistent"` // the runtime keeps disabled state across reboot
+	Persistent      bool `json:"persistent"`     // the runtime keeps disabled state across reboot
+	Auto            bool `json:"auto,omitempty"` // services start on demand (`simslim auto`)
 }
 
 // status reports how slim a device is and returns the labels it currently has
@@ -344,7 +365,7 @@ func ReadStatus(ctx context.Context, udid string) (Status, map[string]bool, erro
 
 func ReadStatusForDevice(ctx context.Context, d Device) (Status, map[string]bool, error) {
 	managed := (Profile{}).DesiredForDevice(d)
-	st := Status{ManagedTotal: len(managed), Booted: d.State == "Booted", Persistent: d.SupportsPersistentOverrides()}
+	st := Status{ManagedTotal: len(managed), Booted: d.State == "Booted", Persistent: d.SupportsPersistentOverrides(), Auto: AutoEnabled(d)}
 	if !st.Booted {
 		return st, nil, fmt.Errorf("simulator must be booted to read its state (it is %s)", d.State)
 	}

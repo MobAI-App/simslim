@@ -181,6 +181,9 @@ func serviceTarget(ctx context.Context, udid, save string) (Device, error) {
 	if err != nil {
 		return Device{}, err
 	}
+	if AutoEnabled(d) {
+		return Device{}, ErrAutoEnabled
+	}
 	if d.State != "Booted" && save == "" {
 		return Device{}, fmt.Errorf("simulator %s is not booted (it is %s): enable and disable change a running simulator only; pass --save <profile.json> to record the change, then apply it with `simslim on %s --profile <profile.json>`", d.UDID, d.State, d.UDID)
 	}
