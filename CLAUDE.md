@@ -152,7 +152,11 @@ that is slimmed or that launchd starts on demand, and loads `autolib/libauto.c` 
 `DYLD_INSERT_LIBRARIES`. The C source is embedded with `go:embed`, compiled with the iOS simulator SDK
 on first use and cached under `~/Library/Caches/simslim/auto/`. A slimmed daemon's job holds its Mach
 services and starts the daemon only when an installed app (or a daemon started for one, sharing a
-category) asks; anyone else is refused, as if it were disabled. An open job (every other on-demand job)
+category) asks; anyone else is refused, as if it were disabled. The exception is a proxy in
+`autoProxies` (SpringBoard for apsd, which registers apps for push): a refusal sends its client into a
+growing reconnect backoff that drops the app's request, so its message is parked (the port taken out of
+the gate's set, the message left queued) until an installed app with `aps-environment` runs. apsd then
+starts with that app as its parent and lives as long as it, plus `--idle`. An open job (every other on-demand job)
 starts for anyone. Either way the daemon exits after `--idle` (30s) with no app request and no open
 app connection, which the library sees by interposing `xpc_connection_set_event_handler`; it also
 never exits before the daemon has set its first XPC handler (a slow start under DYLD_INSERT, capped at

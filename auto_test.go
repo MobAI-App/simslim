@@ -76,6 +76,14 @@ func TestAutoJobReplacesTheRuntimeJob(t *testing.T) {
 		t.Error("the runtime's job was modified")
 	}
 
+	if _, ok := got["SIMSLIM_AUTO_PROXIES"]; ok {
+		t.Error("a daemon without proxies must not get SIMSLIM_AUTO_PROXIES")
+	}
+	aps := env.job(autoJob{label: "com.apple.apsd", job: base})["EnvironmentVariables"].(map[string]any)
+	if aps["SIMSLIM_AUTO_PROXIES"] != "/SpringBoard.app/SpringBoard" {
+		t.Errorf("apsd proxies = %v, want SpringBoard, which registers an app for push", aps["SIMSLIM_AUTO_PROXIES"])
+	}
+
 	open := env.job(autoJob{label: "x", job: base, open: true})
 	if _, ok := open["LaunchEvents"]; !ok {
 		t.Error("an open job must keep its launch events: it still starts the way it does on stock")
@@ -261,6 +269,10 @@ func TestAutoKeptAreNeverManaged(t *testing.T) {
 
 func TestAutoLibSourceUsesTheEnvironmentAutoWrites(t *testing.T) {
 	env := autoEnv{}.job(autoJob{label: "x", job: job("x", nil), open: true})["EnvironmentVariables"].(map[string]any)
+	aps := (autoEnv{}).job(autoJob{label: "com.apple.apsd", job: job("com.apple.apsd", nil)})["EnvironmentVariables"].(map[string]any)
+	for k, v := range aps {
+		env[k] = v
+	}
 	for k := range env {
 		if strings.HasPrefix(k, "SIMSLIM_AUTO_") && !strings.Contains(string(autoLibSource), `"`+k+`"`) {
 			t.Errorf("auto writes %s, but libauto.c never reads it", k)

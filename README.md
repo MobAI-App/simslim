@@ -389,7 +389,10 @@ What to expect:
   after that are fast until it stops again.
 - Only installed apps start slimmed services. Built-in apps and system
   processes are refused, as if the service were off: home-screen widgets alone
-  would otherwise start hundreds of MB of services at boot.
+  would otherwise start hundreds of MB of services at boot. The one exception
+  is the push service, which SpringBoard asks for on behalf of apps: it starts
+  while an installed app that uses push notifications runs, and stops 30
+  seconds after the last one quits.
 - Services the runtime keeps running, and the few that wedge a simulator when
   they are missing, are left as they are.
 - The first `auto` compiles a small library with Xcode's iOS simulator SDK and
