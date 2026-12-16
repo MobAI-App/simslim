@@ -469,6 +469,28 @@ cancelled), or `slimmed_before_boot` (with `services`, the disables written into
 a shut-down device's store). Boot the device, wait for its `slimmed` (or
 `failed`), then call `enable`.
 
+#### Running `simslim watch` as a Homebrew service
+
+The service runs `simslim watch` at every login, so every simulator in the
+default and testing sets is slimmed, including ones you restored with `simslim
+off`. To undo it, stop the service, then run `simslim off <udid>` for each
+simulator you want back to stock.
+
+Run these commands without `sudo`. To customize the service, save a
+[profile](#profile-files) at `$(brew --prefix)/etc/simslim.json` before starting
+it. An invalid profile makes the service exit and restart about every 10 seconds,
+with the error in its log, until you fix the profile and restart the service.
+
+```sh
+brew services start simslim    # start now and at login
+brew services info simslim
+brew services restart simslim  # after adding, editing, or removing the profile
+brew services stop simslim     # stop now and disable startup at login
+```
+
+If `brew services start` says simslim has no service, run `brew reinstall
+simslim` once. Logs go to `$(brew --prefix)/var/log/simslim.log`.
+
 ## Disk cleanup
 
 Disk cleanup is permanent and separate from service slimming. `disk-plan` is
