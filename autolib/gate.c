@@ -1,11 +1,7 @@
-// libauto, loaded into simulator daemons by `simslim auto` (see auto.go): starts a slimmed daemon only
-// for an installed app, and ends any daemon once no app has used it for SIMSLIM_AUTO_IDLE seconds.
-#include <CoreFoundation/CoreFoundation.h>
-#include <dirent.h>
+// gate.c: a slimmed daemon's job runs this first. It holds the daemon's Mach services, starts the daemon
+// for an installed app (or a daemon started for one), and refuses anyone else as if the daemon were off.
 #include <fcntl.h>
-#include <mach/mach.h>
 #include <pthread.h>
-#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,32 +9,24 @@
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
-#include <xpc/xpc.h>
+#include "auto.h"
 
-// The iOS SDK marks this unavailable; the simulator's libxpc exports it.
-extern pid_t peer_pid(xpc_connection_t) __asm("_xpc_connection_get_pid");
 extern mach_port_t bootstrap_port;
 kern_return_t bootstrap_check_in(mach_port_t bp, const char *name, mach_port_t *sp);
-int proc_pidpath(int pid, void *buf, uint32_t size);
-int proc_listallpids(void *buf, int size);
 
 // Installed apps live under this path; apps built into the runtime do not, and are refused:
 // their widgets alone would start hundreds of MB of daemons at boot.
 static const char appMarker[] = "/data/Containers/Bundle/Application/";
 
 enum { maxPorts = 64, maxClients = 32, maxHeld = 64, loopDenies = 20, loopWindow = 10, holdMs = 1000, waitIdleMs = 10000 };
-enum { maxLog = 1 << 20, startupLimit = 120, restAfter = 120, parkCheckMs = 1500, maxPids = 8192 };
+enum { maxLog = 1 << 20, parkCheckMs = 1500 };
 
-static char dir[1024], logPath[1100], startedDir[1100], label[256], myCats[1024], proxies[1024], appsDir[1100], iconState[1200];
-static int widgets; // a proxy asks for widgets (chronod); otherwise for push (apsd)
-static int idleLimit, open_, handedOver;
-static _Atomic long lastUse;
-static _Atomic int appConns;
-static pid_t parentPid;
-static char parentPath[4096];
-static _Atomic int serving;
-static int restReplies, lastReplies = -1;
-static long handedAt, repliesSince;
+char dir[1024], label[256], myCats[1024], appsDir[1100], iconState[1200], parentPath[4096];
+int idleLimit, open_, handedOver;
+pid_t parentPid;
+_Atomic long lastUse;
+long handedAt;
+static char logPath[1100], startedDir[1100];
 
 static FILE *openLog(void) {
     struct stat st;
@@ -48,7 +36,7 @@ static FILE *openLog(void) {
     return f;
 }
 
-static void logf_(const char *fmt, const char *a, const char *b) {
+void logf_(const char *fmt, const char *a, const char *b) {
     FILE *f = openLog();
     if (!f) return;
     fprintf(f, "%ld [%d] %s ", time(0), getpid(), label);
@@ -57,158 +45,11 @@ static void logf_(const char *fmt, const char *a, const char *b) {
     fclose(f);
 }
 
-static int isApp(const char *path) { return strstr(path, appMarker) != NULL; }
+int isApp(const char *path) { return strstr(path, appMarker) != NULL; }
 
-// A proxy asks this daemon on an app's behalf (SpringBoard registering one for push); its path ends in one of proxies.
-static int isProxy(const char *path) {
-    size_t n = strlen(path);
-    for (const char *p = proxies; *p;) {
-        const char *e = strchr(p, ',');
-        size_t k = e ? (size_t)(e - p) : strlen(p);
-        if (k && n >= k && strncmp(path + n - k, p, k) == 0) return 1;
-        if (!e) break;
-        p = e + 1;
-    }
-    return 0;
-}
-
-static int isAppPid(pid_t pid) {
+int isAppPid(pid_t pid) {
     char path[4096] = "";
     return pid > 0 && proc_pidpath(pid, path, sizeof path) > 0 && isApp(path);
-}
-
-// hasPush reports whether an app binary carries the aps-environment entitlement.
-static int hasPush(const char *path) {
-    static char buf[(1 << 20) + 64];
-    static const char key[] = "aps-environment";
-    int fd = open(path, O_RDONLY), found = 0;
-    size_t keep = 0;
-    if (fd < 0) return 0;
-    for (ssize_t r; !found && (r = read(fd, buf + keep, sizeof buf - keep)) > 0;) {
-        size_t n = keep + (size_t)r;
-        found = memmem(buf, n, key, sizeof key - 1) != NULL;
-        keep = sizeof key - 2;
-        memmove(buf, buf + n - keep, keep);
-    }
-    close(fd);
-    return found;
-}
-
-// hasWidget reports whether the app bundle at appDir (…/X.app) carries a WidgetKit extension.
-static int hasWidget(const char *appDir) {
-    static const char key[] = "com.apple.widgetkit-extension";
-    int found = 0;
-    for (int s = 0; s < 2 && !found; s++) {
-        char sub[4200];
-        snprintf(sub, sizeof sub, "%s/%s", appDir, s ? "Extensions" : "PlugIns");
-        DIR *d = opendir(sub);
-        for (struct dirent *e; d && !found && (e = readdir(d));) {
-            char info[4500], buf[65536];
-            snprintf(info, sizeof info, "%s/%s/Info.plist", sub, e->d_name);
-            int fd = open(info, O_RDONLY);
-            if (fd < 0) continue;
-            ssize_t r = read(fd, buf, sizeof buf);
-            close(fd);
-            found = r > 0 && memmem(buf, (size_t)r, key, sizeof key - 1) != NULL;
-        }
-        if (d) closedir(d);
-    }
-    return found;
-}
-
-// usesProxied reports whether an app binary uses what a proxy asks this daemon for: push, or widgets.
-static int usesProxied(const char *path) {
-    if (!widgets) return hasPush(path);
-    char appDir[4096];
-    snprintf(appDir, sizeof appDir, "%s", path);
-    char *slash = strrchr(appDir, '/');
-    if (slash) *slash = 0;
-    return hasWidget(appDir);
-}
-
-static CFPropertyListRef readPlist(const char *path) {
-    CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, (CFIndex)strlen(path), false);
-    CFReadStreamRef st = url ? CFReadStreamCreateWithFile(NULL, url) : NULL;
-    CFPropertyListRef pl = NULL;
-    if (st && CFReadStreamOpen(st)) {
-        pl = CFPropertyListCreateWithStream(NULL, st, 0, kCFPropertyListImmutable, NULL, NULL);
-        CFReadStreamClose(st);
-    }
-    if (st) CFRelease(st);
-    if (url) CFRelease(url);
-    return pl;
-}
-
-// widgetPlaced walks SpringBoard's icon state for a widget whose app is in apps.
-static int widgetPlaced(CFTypeRef v, CFSetRef apps) {
-    if (!v) return 0;
-    if (CFGetTypeID(v) == CFArrayGetTypeID()) {
-        for (CFIndex i = 0; i < CFArrayGetCount(v); i++)
-            if (widgetPlaced(CFArrayGetValueAtIndex(v, i), apps)) return 1;
-    } else if (CFGetTypeID(v) == CFDictionaryGetTypeID()) {
-        CFTypeRef kind = CFDictionaryGetValue(v, CFSTR("elementType")), app = CFDictionaryGetValue(v, CFSTR("containerBundleIdentifier"));
-        if (kind && app && CFEqual(kind, CFSTR("widget")) && CFSetContainsValue(apps, app)) return 1;
-        CFIndex n = CFDictionaryGetCount(v);
-        const void **vals = malloc(sizeof *vals * (size_t)(n ? n : 1));
-        CFDictionaryGetKeysAndValues(v, NULL, vals);
-        int found = 0;
-        for (CFIndex i = 0; i < n && !found; i++) found = widgetPlaced(vals[i], apps);
-        free(vals);
-        return found;
-    }
-    return 0;
-}
-
-// placedWidget reports whether an installed app's widget is on the Home Screen, read at most every 2 s.
-static int placedWidget(void) {
-    static long checkedAt;
-    static int placed;
-    if (time(0) - checkedAt < 2) return placed;
-    checkedAt = time(0);
-    CFMutableSetRef apps = CFSetCreateMutable(NULL, 0, &kCFTypeSetCallBacks);
-    DIR *d = opendir(appsDir);
-    for (struct dirent *e; d && (e = readdir(d));) {
-        char container[1400];
-        snprintf(container, sizeof container, "%s%s", appsDir, e->d_name);
-        DIR *c = e->d_name[0] != '.' ? opendir(container) : NULL;
-        for (struct dirent *a; c && (a = readdir(c));) {
-            size_t k = strlen(a->d_name);
-            if (k < 5 || strcmp(a->d_name + k - 4, ".app")) continue;
-            char app[2800], info[2900];
-            snprintf(app, sizeof app, "%s/%s", container, a->d_name);
-            snprintf(info, sizeof info, "%s/Info.plist", app);
-            CFPropertyListRef pl = hasWidget(app) ? readPlist(info) : NULL;
-            CFTypeRef id = pl && CFGetTypeID(pl) == CFDictionaryGetTypeID() ? CFDictionaryGetValue(pl, CFSTR("CFBundleIdentifier")) : NULL;
-            if (id) CFSetAddValue(apps, id);
-            if (pl) CFRelease(pl);
-        }
-        if (c) closedir(c);
-    }
-    if (d) closedir(d);
-    CFPropertyListRef icons = CFSetGetCount(apps) ? readPlist(iconState) : NULL;
-    placed = widgetPlaced(icons, apps);
-    if (icons) CFRelease(icons);
-    CFRelease(apps);
-    return placed;
-}
-
-// wantedApp finds what a proxy may be asking this daemon for: a running installed app that uses it (its pid),
-// or, for widgets, an installed app's widget on the Home Screen (-1). 0 when there is neither.
-static pid_t wantedApp(char *path, size_t n) {
-    static pid_t pids[maxPids];
-    static struct { pid_t pid; unsigned long hash; char push; } seen[maxPids];
-    static int nseen;
-    int count = proc_listallpids(pids, sizeof pids);
-    for (int i = 0; i < count; i++) {
-        if (pids[i] <= 0 || proc_pidpath(pids[i], path, (uint32_t)n) <= 0 || strncmp(path, appsDir, strlen(appsDir)) || strstr(path, ".appex/")) continue;
-        unsigned long h = 5381;
-        for (const char *c = path; *c; c++) h = h * 33 + (unsigned char)*c;
-        int k = 0;
-        while (k < nseen && (seen[k].pid != pids[i] || seen[k].hash != h)) k++;
-        if (k == nseen && nseen < maxPids) seen[nseen].pid = pids[i], seen[nseen].hash = h, seen[nseen++].push = (char)usesProxied(path);
-        if (k < nseen && seen[k].push) return pids[i];
-    }
-    return widgets && placedWidget() ? -1 : 0;
 }
 
 // sharedCats writes the categories in both comma lists to out and returns how many there are.
@@ -250,71 +91,6 @@ static void recordStarted(const char *cats) {
     snprintf(f, sizeof f, "%s/%d", startedDir, getpid());
     FILE *fp = fopen(f, "w");
     if (fp) fprintf(fp, "%s\n%s\n", path, cats), fclose(fp);
-}
-
-// A daemon started by another one lives as long as that one does.
-static int parentAlive(void) {
-    char path[4096] = "";
-    return parentPid > 0 && proc_pidpath(parentPid, path, sizeof path) > 0 && !strcmp(path, parentPath);
-}
-
-// Wraps every XPC connection the daemon serves: a request from an app (anyone, for an open job) is use,
-// and so is an app's open connection, so a slow reply is never cut off.
-static void auto_set_event_handler(xpc_connection_t c, xpc_handler_t h) {
-    if (!handedOver) {
-        xpc_connection_set_event_handler(c, h);
-        return;
-    }
-    serving = 1;
-    __block int appConn = isAppPid(peer_pid(c));
-    if (appConn) appConns++;
-    xpc_connection_set_event_handler(c, ^(xpc_object_t e) {
-        if (xpc_get_type(e) == XPC_TYPE_DICTIONARY && (open_ || isAppPid(peer_pid(c)))) lastUse = time(0);
-        if (e == XPC_ERROR_CONNECTION_INVALID && appConn) appConn = 0, appConns--, lastUse = time(0);
-        h(e);
-    });
-}
-
-__attribute__((used)) static struct { const void *replacement, *original; } interposers[]
-    __attribute__((section("__DATA,__interpose"))) = {{(const void *)auto_set_event_handler, (const void *)xpc_connection_set_event_handler}};
-
-// busy: the daemon is still starting (it has set no XPC handler yet) or owes replies; a count of owed
-// replies that holds for restAfter seconds is the daemon at rest, not a request.
-static int busy(void) {
-    if (!serving && time(0) - handedAt < startupLimit) return 1;
-    mach_port_name_array_t names;
-    mach_port_type_array_t types;
-    mach_msg_type_number_t nn, nt;
-    int replies = 0;
-    if (mach_port_names(mach_task_self(), &names, &nn, &types, &nt) != KERN_SUCCESS) return 0;
-    for (mach_msg_type_number_t i = 0; i < nt; i++)
-        if (types[i] & MACH_PORT_TYPE_SEND_ONCE) replies++;
-    vm_deallocate(mach_task_self(), (vm_address_t)names, nn * sizeof *names);
-    vm_deallocate(mach_task_self(), (vm_address_t)types, nt * sizeof *types);
-    long now = time(0);
-    if (replies != lastReplies) lastReplies = replies, repliesSince = now;
-    if (replies < restReplies || now - repliesSince >= restAfter) restReplies = replies;
-    return replies > restReplies;
-}
-
-static void *idleWatch(void *arg) {
-    int step = idleLimit < 2 ? idleLimit : 2;
-    for (;;) {
-        sleep(step);
-        if (appConns > 0 || parentAlive() || busy()) lastUse = time(0);
-        if (time(0) - lastUse >= idleLimit) {
-            // A proxied daemon stays up while what its proxy asks for is still there: an app that uses it, or a placed widget.
-            pid_t p = *proxies ? wantedApp(parentPath, sizeof parentPath) : 0;
-            if (p != 0) {
-                if (p > 0 && p != parentPid) logf_("kept for %s%s", parentPath, "");
-                parentPid = p > 0 ? p : 0, lastUse = time(0);
-                continue;
-            }
-            logf_("idle for %s s, exiting%s", getenv("SIMSLIM_AUTO_IDLE"), "");
-            _exit(0);
-        }
-    }
-    return NULL;
 }
 
 // handOver gives the ports back to launchd with their messages queued, as after an exit, and lets

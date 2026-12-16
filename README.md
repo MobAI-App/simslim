@@ -414,7 +414,7 @@ What to expect:
 How it works: for each slimmed service, and each other service launchd starts on
 demand, `auto` writes a replacement job into the simulator's own
 `data/Library/LaunchDaemons`. The replacement runs the real daemon with a small
-library loaded (`autolib/libauto.c`). For a slimmed service the library holds
+library loaded (`autolib/`). For a slimmed service the library holds
 the service's Mach ports, reads who sent each message, and lets the daemon start
 only for an installed app (or for a service started for one, in the same
 category). The library also watches the daemon's XPC connections and ends the

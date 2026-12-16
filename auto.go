@@ -5,7 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	_ "embed"
+	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
@@ -27,8 +27,42 @@ import (
 // replaced by one that loads libauto and starts the daemon only when an installed app asks, and every
 // other on-demand job by one that only adds the idle exit.
 
-//go:embed autolib/libauto.c
-var autoLibSource []byte
+//go:embed autolib
+var autoLibFiles embed.FS
+
+// autoLibSource is every file of the library in name order: the cache key of a build, and what tests read.
+var autoLibSource = func() []byte {
+	var all []byte
+	entries, _ := autoLibFiles.ReadDir("autolib")
+	for _, e := range entries {
+		b, _ := autoLibFiles.ReadFile("autolib/" + e.Name())
+		all = append(append(all, e.Name()+"\n"...), b...)
+	}
+	return all
+}()
+
+// writeAutoLib writes the library's files to dir and returns its C sources.
+func writeAutoLib(dir string) ([]string, error) {
+	entries, err := autoLibFiles.ReadDir("autolib")
+	if err != nil {
+		return nil, err
+	}
+	var srcs []string
+	for _, e := range entries {
+		b, err := autoLibFiles.ReadFile("autolib/" + e.Name())
+		if err != nil {
+			return nil, err
+		}
+		path := filepath.Join(dir, e.Name())
+		if err := os.WriteFile(path, b, 0o644); err != nil {
+			return nil, err
+		}
+		if strings.HasSuffix(path, ".c") {
+			srcs = append(srcs, path)
+		}
+	}
+	return srcs, nil
+}
 
 // DefaultAutoIdle is how long a daemon stays up after an app last used it.
 const DefaultAutoIdle = 30 * time.Second
@@ -587,20 +621,21 @@ func buildAutoLib(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(tmp)
-	src := filepath.Join(tmp, "libauto.c")
-	if err := os.WriteFile(src, autoLibSource, 0o644); err != nil {
+	srcs, err := writeAutoLib(tmp)
+	if err != nil {
 		return "", err
 	}
 	out := filepath.Join(tmp, autoLibFile)
-	if err := compileAutoLib(ctx, src, out, arch); err != nil {
+	if err := compileAutoLib(ctx, srcs, out, arch); err != nil {
 		return "", err
 	}
 	return lib, os.Rename(out, lib)
 }
 
-var compileAutoLib = func(ctx context.Context, src, out, arch string) error {
-	cc := exec.CommandContext(ctx, "xcrun", "-sdk", "iphonesimulator", "clang", "-arch", arch,
-		"-mios-simulator-version-min=18.0", "-O2", "-fblocks", "-dynamiclib", "-framework", "CoreFoundation", src, "-o", out)
+var compileAutoLib = func(ctx context.Context, srcs []string, out, arch string) error {
+	args := []string{"-sdk", "iphonesimulator", "clang", "-arch", arch, "-mios-simulator-version-min=18.0", "-O2", "-fblocks",
+		"-fvisibility=hidden", "-dynamiclib", "-framework", "CoreFoundation"}
+	cc := exec.CommandContext(ctx, "xcrun", append(append(args, srcs...), "-o", out)...)
 	if b, err := cc.CombinedOutput(); err != nil {
 		return fmt.Errorf("compile the on-demand library (needs Xcode's iOS simulator SDK): %v: %s", err, strings.TrimSpace(string(b)))
 	}

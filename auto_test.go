@@ -1,6 +1,7 @@
 package simslim
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -226,11 +227,18 @@ func TestBuildAutoLibCompilesOncePerSource(t *testing.T) {
 	orig := compileAutoLib
 	t.Cleanup(func() { compileAutoLib = orig })
 	calls := 0
-	compileAutoLib = func(_ context.Context, src, out, _ string) error {
+	compileAutoLib = func(_ context.Context, srcs []string, out, _ string) error {
 		calls++
-		b, err := os.ReadFile(src)
-		if err != nil || string(b) != string(autoLibSource) {
-			t.Errorf("compiled %q, not the embedded source", src)
+		var names []string
+		for _, src := range srcs {
+			b, err := os.ReadFile(src)
+			if err != nil || !bytes.Contains(autoLibSource, b) {
+				t.Errorf("compiled %q, not an embedded source", src)
+			}
+			names = append(names, filepath.Base(src))
+		}
+		if strings.Join(names, ",") != "gate.c,idle.c,proxy.c" {
+			t.Errorf("compiled %v, want every C file of autolib", names)
 		}
 		return os.WriteFile(out, []byte("lib"), 0o644)
 	}
@@ -252,11 +260,11 @@ func TestAutoLibCompilesForTheSimulator(t *testing.T) {
 		t.Skip("no iOS simulator SDK")
 	}
 	dir := t.TempDir()
-	src := filepath.Join(dir, "libauto.c")
-	if err := os.WriteFile(src, autoLibSource, 0o644); err != nil {
+	srcs, err := writeAutoLib(dir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := compileAutoLib(context.Background(), src, filepath.Join(dir, "libauto.dylib"), "arm64"); err != nil {
+	if err := compileAutoLib(context.Background(), srcs, filepath.Join(dir, "libauto.dylib"), "arm64"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -290,7 +298,7 @@ func TestAutoLibSourceUsesTheEnvironmentAutoWrites(t *testing.T) {
 	}
 	for k := range env {
 		if strings.HasPrefix(k, "SIMSLIM_AUTO_") && !strings.Contains(string(autoLibSource), `"`+k+`"`) {
-			t.Errorf("auto writes %s, but libauto.c never reads it", k)
+			t.Errorf("auto writes %s, but libauto never reads it", k)
 		}
 	}
 }

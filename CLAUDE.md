@@ -148,9 +148,10 @@ pipe a killed xcrun's simctl child would otherwise hold open forever.
 **Services on demand.** `auto.go`'s `EnableAuto` (`simslim auto`, iOS 18.5+ only) slims a
 simulator and keeps its services available. It writes a replacement job into the device's
 `data/Library/LaunchDaemons` (`dev.simslim.auto.<label>`) for every runtime job with Mach services
-that is slimmed or that launchd starts on demand, and loads `autolib/libauto.c` into it with
-`DYLD_INSERT_LIBRARIES`. The C source is embedded with `go:embed`, compiled with the iOS simulator SDK
-on first use and cached under `~/Library/Caches/simslim/auto/`. A slimmed daemon's job holds its Mach
+that is slimmed or that launchd starts on demand, and loads the library in `autolib/` into it with
+`DYLD_INSERT_LIBRARIES`: `gate.c` is the gate, `idle.c` the idle exit, `proxy.c` the proxy checks, and
+`auto.h` what they share. The folder is embedded with `go:embed`, compiled with the iOS simulator SDK
+into one dylib on first use and cached under `~/Library/Caches/simslim/auto/`. A slimmed daemon's job holds its Mach
 services and starts the daemon only when an installed app (or a daemon started for one, sharing a
 category) asks; anyone else is refused, as if it were disabled. The exception is a proxy in
 `autoProxies` (SpringBoard for apsd, which registers apps for push): a refusal sends its client into a
