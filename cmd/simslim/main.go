@@ -255,6 +255,9 @@ func cmdStatus(ctx context.Context, cmd *cli.Command) error {
 		return writeJSON(simslim.StatusOutput{Status: st, Verdict: verdict, Dropped: dropped})
 	}
 	fmt.Printf("%s: %d/%d managed launchd labels disabled (%s)\n", udid, st.ManagedDisabled, st.ManagedTotal, verdict)
+	if st.Auto {
+		fmt.Println("  Services start on demand (`simslim auto`): an installed app that needs a slimmed service starts it.")
+	}
 	if st.ManagedDisabled > 0 && !st.Persistent {
 		fmt.Println("  This runtime cannot persist launchd overrides: the state reverts to stock at the next reboot.")
 	}
@@ -1103,6 +1106,19 @@ COMMANDS
   off <udid>           Restore a simulator to stock (re-enable + reboot)
       --preserve-boot-state
                        Return an initially shutdown simulator to shutdown
+  auto <udid>          Slim an iOS 18.5+ simulator with services on demand: a
+                       slimmed service starts when an installed app needs it,
+                       and every on-demand service stops once unused. Built-in
+                       apps cannot start slimmed services. The first call to a
+                       service that is not running can take several seconds
+      --idle dur       Stop a service once no app has used it for this long
+                       (default 30s; 0 never stops it)
+      --profile, --except, --keep
+                       Choose the slimmed services, as for ` + "`on`" + `
+      --preserve-boot-state
+                       Return an initially shutdown simulator to shutdown
+  auto off <udid>      Stop starting services on demand; the simulator stays
+                       plainly slim (` + "`off`" + ` restores it to stock)
   enable <udid> <ids>  Re-enable categories or individual daemons on a booted
                        simulator now, without a reboot. IDs are category IDs
                        or launchd labels, comma- or space-separated. Like

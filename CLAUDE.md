@@ -145,6 +145,29 @@ of `SpawnTimeout`, on `launchdRetryDelays`, and nothing else; later
 transitions go through `launchctlCmd`, whose `WaitDelay` abandons the output
 pipe a killed xcrun's simctl child would otherwise hold open forever.
 
+**Services on demand.** `auto.go`'s `EnableAuto` (`simslim auto`, iOS 18.5+ only) slims a
+simulator and keeps its services available. It writes a replacement job into the device's
+`data/Library/LaunchDaemons` (`dev.simslim.auto.<label>`) for every runtime job with Mach services
+that is slimmed or that launchd starts on demand, and loads `autolib/libauto.c` into it with
+`DYLD_INSERT_LIBRARIES`. The C source is embedded with `go:embed`, compiled with the iOS simulator SDK
+on first use and cached under `~/Library/Caches/simslim/auto/`. A slimmed daemon's job holds its Mach
+services and starts the daemon only when an installed app (or a daemon started for one, sharing a
+category) asks; anyone else is refused, as if it were disabled. An open job (every other on-demand job)
+starts for anyone. Either way the daemon exits after `--idle` (30s) with no app request and no open
+app connection, which the library sees by interposing `xpc_connection_set_event_handler`; it also
+never exits before the daemon has set its first XPC handler (a slow start under DYLD_INSERT, capped at
+2 minutes) or while it holds more send-once (reply) rights than at rest. Never take rights to the
+daemon's service ports: they merge with the receive right it checks in, and its services stop replying. **This is
+the one exception to "only managed labels are mutated"**: auto disables the unmanaged on-demand jobs
+it replaces, listed in `data/Library/simslim/auto.json` before boot, so `auto off`, `on`, `off`
+(`ensureDevice` removes auto unless asked to keep it) and a failed setup restore exactly those.
+`autoKept` (the forbidden labels except `nanotimekitcompaniond`) and jobs the runtime disables itself
+are never replaced. `readJobs` skips a label with more than one plist (launchd picks one by OS variant). After boot
+`checkAuto` reads the disables back, scans the launchd.log written since the boot for replacement
+jobs launchd refused, and waits for the library's `ready` file; if any fails the device falls back
+to plain slim. `enable`/`disable` refuse an auto
+device and `watch` skips it.
+
 **simctl wrapper.** `simctl.go` is the only place that shells out to
 `xcrun simctl` (list/boot/shutdown/clone/erase/delete/spawn). `measure.go` sums
 `phys_footprint` across the simulator's launchd process tree (via `pgrep`/`ps`/`top`)
@@ -177,6 +200,8 @@ The app is a thin front end that shells out to that bundled binary.
 - **Only managed labels are ever mutated.** `delta()` is scoped to `managedSet()`
   on both sides. Compatibility labels are omitted from every desired slim state,
   so they can only be repaired to enabled.
+  `simslim auto` is the exception: it also disables the unmanaged on-demand jobs
+  it replaces, records them in `auto.json`, and re-enables exactly those.
 - **Destructive/management commands resolve the exact UDID first** (`findDevice` /
   `shutdownIfBooted`) so a `simctl` alias like `all` can never fan out a boot,
   erase, delete, or filesystem path across every simulator.

@@ -1,0 +1,285 @@
+package simslim
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func job(label string, extra map[string]any) map[string]any {
+	j := map[string]any{"Label": label, "Program": "/usr/libexec/" + label, "MachServices": map[string]any{label + ".xpc": true}}
+	for k, v := range extra {
+		j[k] = v
+	}
+	return j
+}
+
+func TestPlanAutoPicksSlimmedAndOnDemandJobs(t *testing.T) {
+	jobs := map[string]map[string]any{
+		"slimmed":          job("slimmed", map[string]any{"RunAtLoad": true}),
+		"slimmed.noports":  {"Label": "slimmed.noports", "Program": "/x"},
+		"ondemand":         job("ondemand", map[string]any{"LaunchEvents": map[string]any{}}),
+		"keepalive.false":  job("keepalive.false", map[string]any{"KeepAlive": false}),
+		"runatload":        job("runatload", map[string]any{"RunAtLoad": true}),
+		"keepalive":        job("keepalive", map[string]any{"KeepAlive": map[string]any{"SuccessfulExit": false}}),
+		"stock.disabled":   job("stock.disabled", nil),
+		"com.apple.sleepd": job("com.apple.sleepd", nil),
+	}
+	desired := map[string]bool{"slimmed": true, "slimmed.noports": true}
+	plan := planAuto(jobs, desired, func(l string) bool { return l == "stock.disabled" })
+	var slimmed, onDemand []string
+	for _, j := range plan.slimmed {
+		slimmed = append(slimmed, j.label)
+	}
+	for _, j := range plan.onDemand {
+		onDemand = append(onDemand, j.label)
+	}
+	if want := []string{"slimmed"}; !reflect.DeepEqual(slimmed, want) {
+		t.Errorf("slimmed = %v, want %v", slimmed, want)
+	}
+	if want := []string{"keepalive.false", "ondemand"}; !reflect.DeepEqual(onDemand, want) || !reflect.DeepEqual(plan.open, want) {
+		t.Errorf("onDemand = %v, open = %v, want %v", onDemand, plan.open, want)
+	}
+}
+
+func TestAutoJobReplacesTheRuntimeJob(t *testing.T) {
+	env := autoEnv{lib: "/d/libauto.dylib", dir: "/d", idle: 30, categories: map[string][]string{"x": {"icloud", "store"}}}
+	base := job("x", map[string]any{
+		"RunAtLoad": true, "LaunchEvents": map[string]any{"e": true}, "StartInterval": json.Number("60"),
+		"EnvironmentVariables": map[string]any{"KEEP": "1"},
+	})
+	base["MachServices"] = map[string]any{"b.xpc": true, "a.xpc": map[string]any{"ResetAtClose": true}}
+
+	slimmed := env.job(autoJob{label: "x", job: base})
+	if slimmed["Label"] != "dev.simslim.auto.x" {
+		t.Errorf("Label = %v", slimmed["Label"])
+	}
+	for _, k := range []string{"RunAtLoad", "LaunchEvents", "StartInterval"} {
+		if _, ok := slimmed[k]; ok {
+			t.Errorf("slimmed job keeps %s, which would start it without a request", k)
+		}
+	}
+	got := slimmed["EnvironmentVariables"].(map[string]any)
+	want := map[string]any{
+		"KEEP": "1", "DYLD_INSERT_LIBRARIES": "/d/libauto.dylib", "SIMSLIM_AUTO_DIR": "/d", "SIMSLIM_AUTO_LABEL": "dev.simslim.auto.x",
+		"SIMSLIM_AUTO_SERVICES": "a.xpc,b.xpc", "SIMSLIM_AUTO_CATS": "icloud,store", "SIMSLIM_AUTO_IDLE": "30",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("environment = %v, want %v", got, want)
+	}
+	if base["Label"] != "x" || base["RunAtLoad"] != true {
+		t.Error("the runtime's job was modified")
+	}
+
+	open := env.job(autoJob{label: "x", job: base, open: true})
+	if _, ok := open["LaunchEvents"]; !ok {
+		t.Error("an open job must keep its launch events: it still starts the way it does on stock")
+	}
+	if _, ok := open["RunAtLoad"]; ok {
+		t.Error("an open job must not run at load")
+	}
+	if open["EnvironmentVariables"].(map[string]any)["SIMSLIM_AUTO_OPEN"] != "1" {
+		t.Error("an open job must set SIMSLIM_AUTO_OPEN")
+	}
+}
+
+func needPlutil(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("plutil"); err != nil {
+		t.Skip("plutil not available")
+	}
+}
+
+func TestReadJobsAndEncodePlistRoundTrip(t *testing.T) {
+	needPlutil(t)
+	root := t.TempDir()
+	want := map[string]any{
+		"Label": "com.example.d", "ProgramArguments": []any{"/usr/libexec/d", "-v"},
+		"MachServices": map[string]any{"com.example.d.xpc": true}, "Nice": json.Number("-5"),
+		"KeepAlive": false, "Note": "a < b & c",
+	}
+	dir := filepath.Join(root, "System/Library/LaunchDaemons")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "com.example.d.plist")
+	if err := os.WriteFile(path, encodePlist(want), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("plutil", "-lint", path).CombinedOutput(); err != nil {
+		t.Fatalf("encodePlist wrote an invalid plist: %s", out)
+	}
+	// Runtime plists are usually binary.
+	if err := exec.Command("plutil", "-convert", "binary1", path).Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bad.plist"), []byte("not a plist"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// iOS 26 ships systemstatusd twice, one plist per OS variant: neither is safe to copy.
+	twin := map[string]any{"Label": "com.example.twin", "MachServices": map[string]any{"com.example.twin": true}}
+	for _, name := range []string{"twin.plist", "twin-nonui.plist"} {
+		if err := os.WriteFile(filepath.Join(dir, name), encodePlist(twin), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jobs := readJobs(context.Background(), root)
+	if len(jobs) != 1 || !reflect.DeepEqual(jobs["com.example.d"], want) {
+		t.Errorf("readJobs = %v, want only %v", jobs, want)
+	}
+}
+
+func TestRefusedAutoJobsReadsOnlyThisBoot(t *testing.T) {
+	useTempStoreRoot(t)
+	udid := "AUTO-LOG"
+	if err := os.MkdirAll(disabledStoreDir(udid), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(disabledStoreDir(udid), "launchd.log")
+	old := "x (user/501) <Error>: Failed to bootstrap path: path = /d/Library/LaunchDaemons/dev.simslim.auto.com.apple.old.plist, error = 158\n"
+	if err := os.WriteFile(logPath, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	start := launchdLogSize(udid)
+	f, err := os.OpenFile(logPath, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString("y (pid/1 [backboardd]) <Error>: Failed to bootstrap path: path = /RuntimeRoot/System/Library/LaunchDaemons/com.apple.x.plist, error = 1\n")
+	f.WriteString("z (user/501) <Error>: Failed to bootstrap path: path = /d/Library/LaunchDaemons/dev.simslim.auto.com.apple.systemstatusd.plist, error = 158: Service cannot be loaded on current os variant\n")
+	f.Close()
+	if got := refusedAutoJobs(udid, start); !reflect.DeepEqual(got, []string{"com.apple.systemstatusd"}) {
+		t.Errorf("refusedAutoJobs = %v, want only systemstatusd", got)
+	}
+	if got := refusedAutoJobs("NO-LOG", 0); got != nil {
+		t.Errorf("no log: %v", got)
+	}
+}
+
+func TestClearAutoRestoresOnlyItsOwnJobs(t *testing.T) {
+	useTempStoreRoot(t)
+	d := Device{UDID: "AUTO-1", DataPath: t.TempDir()}
+	if err := writeDisabledStore(d.UDID, []string{"ours", "slimmed", "theirs"}, []string{"stock.enabled"}); err != nil {
+		t.Fatal(err)
+	}
+	jobs := autoJobsDir(d)
+	for _, name := range []string{autoJobPrefix + "ours.plist", "com.example.mine.plist"} {
+		if err := os.MkdirAll(jobs, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(jobs, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := autoState{IdleSeconds: 30, Jobs: []string{autoJobPrefix + "ours"}, Disabled: []string{"ours"}}
+	if err := os.MkdirAll(autoDir(d), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAutoState(d, st); err != nil {
+		t.Fatal(err)
+	}
+	if !AutoEnabled(d) {
+		t.Fatal("AutoEnabled is false after writing the state")
+	}
+	if err := clearAuto(d, st); err != nil {
+		t.Fatal(err)
+	}
+	if AutoEnabled(d) {
+		t.Error("AutoEnabled is still true")
+	}
+	entries, err := readStoreEntries(d.UDID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]bool{"ours": false, "slimmed": true, "theirs": true, "stock.enabled": false}; !reflect.DeepEqual(entries, want) {
+		t.Errorf("store = %v, want %v", entries, want)
+	}
+	left, _ := os.ReadDir(jobs)
+	if len(left) != 1 || left[0].Name() != "com.example.mine.plist" {
+		t.Errorf("jobs left = %v, want only the job auto did not write", left)
+	}
+}
+
+func TestBuildAutoLibCompilesOncePerSource(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	orig := compileAutoLib
+	t.Cleanup(func() { compileAutoLib = orig })
+	calls := 0
+	compileAutoLib = func(_ context.Context, src, out, _ string) error {
+		calls++
+		b, err := os.ReadFile(src)
+		if err != nil || string(b) != string(autoLibSource) {
+			t.Errorf("compiled %q, not the embedded source", src)
+		}
+		return os.WriteFile(out, []byte("lib"), 0o644)
+	}
+	first, err := buildAutoLib(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := buildAutoLib(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || first != second {
+		t.Errorf("compiled %d times (%s, %s), want once", calls, first, second)
+	}
+}
+
+func TestAutoLibCompilesForTheSimulator(t *testing.T) {
+	if err := exec.Command("xcrun", "-sdk", "iphonesimulator", "--show-sdk-path").Run(); err != nil {
+		t.Skip("no iOS simulator SDK")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "libauto.c")
+	if err := os.WriteFile(src, autoLibSource, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := compileAutoLib(context.Background(), src, filepath.Join(dir, "libauto.dylib"), "arm64"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAutoKeptAreNeverManaged(t *testing.T) {
+	managed := managedSet()
+	for l := range autoKept {
+		if managed[l] {
+			t.Errorf("%s is managed, so slimming would disable it; it cannot also be a job auto must keep", l)
+		}
+	}
+	for _, l := range forbiddenLabels {
+		if !autoKept[l] && l != "com.apple.nanotimekitcompaniond" {
+			t.Errorf("forbidden label %s must stay as it is under auto too", l)
+		}
+	}
+}
+
+func TestAutoLibSourceUsesTheEnvironmentAutoWrites(t *testing.T) {
+	env := autoEnv{}.job(autoJob{label: "x", job: job("x", nil), open: true})["EnvironmentVariables"].(map[string]any)
+	for k := range env {
+		if strings.HasPrefix(k, "SIMSLIM_AUTO_") && !strings.Contains(string(autoLibSource), `"`+k+`"`) {
+			t.Errorf("auto writes %s, but libauto.c never reads it", k)
+		}
+	}
+}
+
+func TestAutoDesiredKeepsManagedOpenJobsDisabled(t *testing.T) {
+	// gamed is managed but always kept enabled by slimming; an open job replaces it under auto.
+	got := autoDesired(Profile{}, []string{"com.apple.gamed", "com.example.unmanaged"})
+	if !got["com.apple.gamed"] {
+		t.Error("ensure would re-enable gamed and undo its open job")
+	}
+	if got["com.example.unmanaged"] {
+		t.Error("an unmanaged label is auto's to restore, not ensure's")
+	}
+	for l := range (Profile{}).Desired() {
+		if !got[l] {
+			t.Errorf("profile label %s missing", l)
+		}
+	}
+}

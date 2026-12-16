@@ -1,0 +1,629 @@
+package simslim
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// `simslim auto` keeps every service of a slim iOS simulator available: each slimmed daemon's job is
+// replaced by one that loads libauto and starts the daemon only when an installed app asks, and every
+// other on-demand job by one that only adds the idle exit.
+
+//go:embed autolib/libauto.c
+var autoLibSource []byte
+
+// DefaultAutoIdle is how long a daemon stays up after an app last used it.
+const DefaultAutoIdle = 30 * time.Second
+
+const (
+	autoJobPrefix = "dev.simslim.auto."
+	autoStateFile = "auto.json"
+	autoLibFile   = "libauto.dylib"
+)
+
+// autoKept are on-demand jobs auto leaves as they are: they wedge a simulator when they are missing.
+var autoKept = map[string]bool{
+	"com.apple.nanoregistryd": true, "com.apple.nanoregistrylaunchd": true, "com.apple.nanoprefsyncd.2": true,
+	"com.apple.nanobackupd": true, "com.apple.sleepd": true, "com.apple.appprotectiond": true,
+	"com.apple.ManagedSettingsAgent": true, "com.apple.managedconfiguration.profiled": true,
+	"com.apple.mobiletimerd": true, "com.apple.routined": true, "com.apple.biomed": true,
+	"com.apple.biomesyncd": true, "com.apple.dmd": true, "com.apple.donotdisturbd": true,
+}
+
+// autoLaunchTriggers start a job without a request, so a slimmed daemon's replacement drops them.
+var autoLaunchTriggers = []string{"LaunchEvents", "RunAtLoad", "KeepAlive", "StartInterval", "StartCalendarInterval", "WatchPaths", "QueueDirectories", "Sockets"}
+
+// autoState is written to the device before it boots, so `auto off` and `off` can always undo auto.
+type autoState struct {
+	IdleSeconds int      `json:"idleSeconds"`
+	Jobs        []string `json:"jobs"`     // the replacement jobs' labels
+	Disabled    []string `json:"disabled"` // jobs outside the managed set that auto disabled
+}
+
+func autoDir(d Device) string     { return filepath.Join(d.DataPath, "Library", "simslim") }
+func autoJobsDir(d Device) string { return filepath.Join(d.DataPath, "Library", "LaunchDaemons") }
+
+// AutoEnabled reports whether `simslim auto` is set up on the device.
+func AutoEnabled(d Device) bool {
+	_, err := readAutoState(d)
+	return err == nil
+}
+
+func readAutoState(d Device) (autoState, error) {
+	var st autoState
+	if d.DataPath == "" {
+		return st, fs.ErrNotExist
+	}
+	b, err := os.ReadFile(filepath.Join(autoDir(d), autoStateFile))
+	if err != nil {
+		return st, err
+	}
+	return st, json.Unmarshal(b, &st)
+}
+
+// EnableAuto slims an iOS simulator so that its services start on demand: slimmed daemons when an
+// installed app asks, and every daemon stops once no app has used it for idle. It boots the device.
+func EnableAuto(ctx context.Context, set, udid string, p Profile, idle time.Duration, report Reporter) (AutoResult, error) {
+	res := AutoResult{Action: "auto", UDID: udid, IdleSeconds: int(idle / time.Second)}
+	d, err := FindDevice(ctx, udid, set)
+	if err != nil {
+		return res, err
+	}
+	if d.PlatformName() != "iOS" {
+		return res, fmt.Errorf("simslim auto supports iOS simulators only (this one runs %s)", d.RuntimeName())
+	}
+	if !d.SupportsPersistentOverrides() {
+		return res, fmt.Errorf("simslim auto needs iOS 18.5 or newer (this simulator runs %s)", d.RuntimeName())
+	}
+	if d.DataPath == "" {
+		return res, fmt.Errorf("cannot find the data directory of %s", udid)
+	}
+	report.report(fmt.Sprintf("Slimming %s with services on demand: a slimmed service starts when an installed app needs it, and every service stops after %s unused.", udid, idle))
+	report.report("Building the on-demand library...")
+	lib, err := buildAutoLib(ctx)
+	if err != nil {
+		return res, err
+	}
+	root, err := runtimeRoot(ctx, d.RuntimeID)
+	if err != nil {
+		return res, err
+	}
+	report.report("Reading the runtime's launchd jobs...")
+	jobs := readJobs(ctx, root)
+	if err := shutDownForAuto(ctx, d, report); err != nil {
+		return res, err
+	}
+	previous, _ := readAutoState(d)
+	entries, err := readStoreEntries(udid)
+	if err != nil {
+		return res, err
+	}
+	desired := p.DesiredForDevice(d)
+	ours := setOf(previous.Disabled)
+	plan := planAuto(jobs, desired, func(label string) bool { return entries[label] && !ours[label] })
+
+	dir := autoDir(d)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return res, err
+	}
+	if err := copyFile(lib, filepath.Join(dir, autoLibFile)); err != nil {
+		return res, err
+	}
+	os.RemoveAll(filepath.Join(dir, "started"))
+	os.Remove(filepath.Join(dir, "ready"))
+	if err := removeAutoJobs(d); err != nil {
+		return res, err
+	}
+	env := autoEnv{lib: filepath.Join(dir, autoLibFile), dir: dir, idle: res.IdleSeconds, categories: labelCategories()}
+	st := autoState{IdleSeconds: res.IdleSeconds, Disabled: plan.open}
+	if err := os.MkdirAll(autoJobsDir(d), 0o755); err != nil {
+		return res, err
+	}
+	for _, j := range append(append([]autoJob{}, plan.slimmed...), plan.onDemand...) {
+		if err := os.WriteFile(filepath.Join(autoJobsDir(d), autoJobPrefix+j.label+".plist"), encodePlist(env.job(j)), 0o644); err != nil {
+			return res, err
+		}
+		st.Jobs = append(st.Jobs, autoJobPrefix+j.label)
+	}
+	if err := writeAutoState(d, st); err != nil {
+		return res, err
+	}
+	var restore []string
+	for _, l := range previous.Disabled {
+		if !setOf(plan.open)[l] {
+			restore = append(restore, l)
+		}
+	}
+	if err := writeDisabledStore(udid, plan.open, restore); err != nil {
+		return res, err
+	}
+	res.Slimmed, res.OnDemand = len(plan.slimmed), len(plan.onDemand)
+	report.report(fmt.Sprintf("%d slimmed daemons will start when an app asks; %d more on-demand daemons will stop when idle.", res.Slimmed, res.OnDemand))
+	logStart := launchdLogSize(udid)
+	if _, err := ensureDevice(ctx, d.Set, udid, autoDesired(p, plan.open), report, true); err != nil {
+		return res, err
+	}
+	res.Changed = true
+	if err := checkAuto(ctx, d, plan.open, logStart); err != nil {
+		report.report("On-demand services did not come up; going back to a plain slim simulator...")
+		if _, rerr := EnableSlim(ctx, d.Set, udid, p, report); rerr != nil {
+			return res, fmt.Errorf("%v; restoring a plain slim simulator also failed: %w", err, rerr)
+		}
+		return res, fmt.Errorf("on-demand services do not work on %s (%v); the simulator is plainly slim instead", d.RuntimeName(), err)
+	}
+	return res, nil
+}
+
+// autoDesired is the profile's disabled labels plus the managed ones auto replaced with an open job:
+// ensure re-enables any managed label it is not told to keep disabled.
+func autoDesired(p Profile, open []string) map[string]bool {
+	desired := p.Desired()
+	managed := managedSet()
+	for _, l := range open {
+		if managed[l] {
+			desired[l] = true
+		}
+	}
+	return desired
+}
+
+// DisableAuto removes auto from a simulator and leaves it plainly slim, in the boot state it was in.
+func DisableAuto(ctx context.Context, set, udid string, report Reporter) (bool, error) {
+	d, err := FindDevice(ctx, udid, set)
+	if err != nil {
+		return false, err
+	}
+	if !AutoEnabled(d) {
+		return false, nil
+	}
+	booted := d.State == "Booted"
+	if err := removeAuto(ctx, d, report); err != nil {
+		return true, err
+	}
+	if booted {
+		report.report("Booting the simulator again...")
+		return true, BootAndWait(ctx, d.Set, udid)
+	}
+	return true, nil
+}
+
+// removeAuto shuts the device down if needed, deletes auto's jobs and files, and re-enables the jobs
+// it disabled. The managed labels stay as they are, so the simulator is plainly slim afterwards.
+func removeAuto(ctx context.Context, d Device, report Reporter) error {
+	st, err := readAutoState(d)
+	if err != nil {
+		return nil
+	}
+	if err := shutDownForAuto(ctx, d, report); err != nil {
+		return err
+	}
+	report.report("Removing on-demand services...")
+	return clearAuto(d, st)
+}
+
+// clearAuto deletes auto's jobs and files from a shut-down device and re-enables the jobs it disabled.
+func clearAuto(d Device, st autoState) error {
+	if err := removeAutoJobs(d); err != nil {
+		return err
+	}
+	if err := writeDisabledStore(d.UDID, nil, st.Disabled); err != nil {
+		return err
+	}
+	return os.RemoveAll(autoDir(d))
+}
+
+func shutDownForAuto(ctx context.Context, d Device, report Reporter) error {
+	cur, err := FindDevice(ctx, d.UDID, d.Set)
+	if err != nil || cur.State == "Shutdown" {
+		return err
+	}
+	report.report("Shutting the simulator down to reconfigure it...")
+	if err := Shutdown(ctx, d.Set, d.UDID); err != nil {
+		return fmt.Errorf("shutdown before reconfigure: %w", err)
+	}
+	return WaitShutdown(ctx, d.Set, d.UDID, ShutdownTimeout)
+}
+
+func removeAutoJobs(d Device) error {
+	names, err := filepath.Glob(filepath.Join(autoJobsDir(d), autoJobPrefix+"*.plist"))
+	if err != nil {
+		return err
+	}
+	for _, n := range names {
+		if err := os.Remove(n); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeAutoState(d Device, st autoState) error {
+	b, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(autoDir(d), autoStateFile)
+	if err := os.WriteFile(path+".tmp", b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
+}
+
+// checkAuto confirms on the booted device that auto took: the jobs it replaced are disabled and
+// libauto loaded into at least one daemon, which writes the ready file.
+func checkAuto(ctx context.Context, d Device, disabledByAuto []string, logStart int64) error {
+	disabled, err := readDisabled(ctx, d.Set, d.UDID)
+	if err != nil {
+		return err
+	}
+	for _, l := range disabledByAuto {
+		if !disabled[l] {
+			return fmt.Errorf("launchd did not disable %s", l)
+		}
+	}
+	if refused := refusedAutoJobs(d.UDID, logStart); len(refused) > 0 {
+		return fmt.Errorf("launchd refused %s", strings.Join(refused, ", "))
+	}
+	ready := filepath.Join(autoDir(d), "ready")
+	deadline := time.Now().Add(autoReadyTimeout)
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return errors.New("no daemon loaded the on-demand library")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+var autoReadyTimeout = time.Minute
+
+// launchdLogSize is where the simulator's launchd.log ends now, so a check reads only what comes after.
+func launchdLogSize(udid string) int64 {
+	fi, err := os.Stat(filepath.Join(disabledStoreDir(udid), "launchd.log"))
+	if err != nil {
+		return 0
+	}
+	return fi.Size()
+}
+
+// refusedAutoJobs reads the launchd.log written since from for auto jobs launchd would not load.
+func refusedAutoJobs(udid string, from int64) []string {
+	f, err := os.Open(filepath.Join(disabledStoreDir(udid), "launchd.log"))
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil || fi.Size() < from {
+		from = 0 // the log was rotated
+	}
+	if _, err := f.Seek(from, io.SeekStart); err != nil {
+		return nil
+	}
+	var refused []string
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	for sc.Scan() {
+		line := sc.Text()
+		if !strings.Contains(line, "Failed to bootstrap path") {
+			continue
+		}
+		if i := strings.Index(line, "/"+autoJobPrefix); i >= 0 {
+			name := line[i+1:]
+			if j := strings.Index(name, ".plist"); j >= 0 {
+				refused = append(refused, strings.TrimPrefix(name[:j], autoJobPrefix))
+			}
+		}
+	}
+	return refused
+}
+
+// ErrAutoEnabled is returned by live changes to a simulator whose services start on demand.
+var ErrAutoEnabled = errors.New("services on this simulator start on demand (`simslim auto`); run `simslim auto off` first")
+
+// autoJob is one runtime job auto replaces.
+type autoJob struct {
+	label string
+	job   map[string]any
+	open  bool // starts for anyone; only the idle exit is added
+}
+
+type autoPlan struct {
+	slimmed, onDemand []autoJob
+	open              []string // the onDemand labels, which auto itself disables
+}
+
+// planAuto picks the jobs to replace. A slimmed (desired-disabled) job with Mach services starts only
+// for apps. Any other job that launchd starts on demand gets the idle exit, unless it is in autoKept
+// or the runtime itself disabled it (stockDisabled).
+func planAuto(jobs map[string]map[string]any, desired map[string]bool, stockDisabled func(string) bool) autoPlan {
+	var plan autoPlan
+	for _, label := range sortedJobLabels(jobs) {
+		job := jobs[label]
+		services, _ := job["MachServices"].(map[string]any)
+		if len(services) == 0 {
+			continue
+		}
+		switch {
+		case desired[label]:
+			plan.slimmed = append(plan.slimmed, autoJob{label: label, job: job})
+		case autoKept[label] || stockDisabled(label) || runsAlways(job):
+		default:
+			plan.onDemand = append(plan.onDemand, autoJob{label: label, job: job, open: true})
+			plan.open = append(plan.open, label)
+		}
+	}
+	return plan
+}
+
+// runsAlways reports a job launchd keeps running rather than starting on demand.
+func runsAlways(job map[string]any) bool {
+	if v, ok := job["RunAtLoad"].(bool); ok && v {
+		return true
+	}
+	if v, ok := job["KeepAlive"]; ok && v != false {
+		return true
+	}
+	return false
+}
+
+type autoEnv struct {
+	lib, dir   string
+	idle       int
+	categories map[string][]string
+}
+
+// job writes the replacement for j: the runtime's own job under auto's label, loading libauto.
+func (e autoEnv) job(j autoJob) map[string]any {
+	out := make(map[string]any, len(j.job)+1)
+	for k, v := range j.job {
+		out[k] = v
+	}
+	drop := autoLaunchTriggers
+	if j.open {
+		drop = []string{"RunAtLoad", "KeepAlive"}
+	}
+	for _, k := range drop {
+		delete(out, k)
+	}
+	env := map[string]any{}
+	if old, ok := j.job["EnvironmentVariables"].(map[string]any); ok {
+		for k, v := range old {
+			env[k] = v
+		}
+	}
+	services, _ := j.job["MachServices"].(map[string]any)
+	env["DYLD_INSERT_LIBRARIES"] = e.lib
+	env["SIMSLIM_AUTO_DIR"] = e.dir
+	env["SIMSLIM_AUTO_LABEL"] = autoJobPrefix + j.label
+	env["SIMSLIM_AUTO_SERVICES"] = strings.Join(sortedAnyKeys(services), ",")
+	env["SIMSLIM_AUTO_CATS"] = strings.Join(e.categories[j.label], ",")
+	env["SIMSLIM_AUTO_IDLE"] = fmt.Sprint(e.idle)
+	if j.open {
+		env["SIMSLIM_AUTO_OPEN"] = "1"
+	}
+	out["EnvironmentVariables"] = env
+	out["Label"] = autoJobPrefix + j.label
+	return out
+}
+
+// labelCategories maps each managed label to the categories that list it: a daemon started for an
+// app may start other slimmed daemons of the same categories.
+func labelCategories() map[string][]string {
+	cats := map[string][]string{}
+	for _, c := range Categories {
+		for _, l := range c.Labels {
+			cats[l] = append(cats[l], c.ID)
+		}
+	}
+	return cats
+}
+
+// readJobs reads every job plist of a runtime, by label. A plist plutil cannot turn into JSON (one
+// holding data or dates), or a label with several plists (launchd picks one by OS variant), is left as it is.
+func readJobs(ctx context.Context, root string) map[string]map[string]any {
+	var paths []string
+	for _, dir := range launchdJobDirs {
+		names, _ := filepath.Glob(filepath.Join(root, dir, "*.plist"))
+		paths = append(paths, names...)
+	}
+	jobs := map[string]map[string]any{}
+	seen := map[string]int{}
+	var mu sync.Mutex
+	work := make(chan string)
+	var wg sync.WaitGroup
+	for range spawnWorkers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for path := range work {
+				job, err := readJob(ctx, path)
+				label, _ := job["Label"].(string)
+				if err != nil || label == "" {
+					continue
+				}
+				mu.Lock()
+				jobs[label] = job
+				seen[label]++
+				mu.Unlock()
+			}
+		}()
+	}
+	for _, p := range paths {
+		work <- p
+	}
+	close(work)
+	wg.Wait()
+	for label, n := range seen {
+		if n > 1 {
+			delete(jobs, label)
+		}
+	}
+	return jobs
+}
+
+func readJob(ctx context.Context, path string) (map[string]any, error) {
+	out, err := exec.CommandContext(ctx, "plutil", "-convert", "json", "-o", "-", path).Output()
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(out))
+	dec.UseNumber()
+	var job map[string]any
+	return job, dec.Decode(&job)
+}
+
+// encodePlist writes a job read by readJob back as an XML plist.
+func encodePlist(v any) []byte {
+	var b bytes.Buffer
+	b.WriteString(xml.Header)
+	b.WriteString("<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n")
+	encodePlistValue(&b, v)
+	b.WriteString("</plist>\n")
+	return b.Bytes()
+}
+
+func encodePlistValue(b *bytes.Buffer, v any) {
+	text := func(tag, s string) {
+		b.WriteString("<" + tag + ">")
+		xml.EscapeText(b, []byte(s))
+		b.WriteString("</" + tag + ">\n")
+	}
+	switch v := v.(type) {
+	case map[string]any:
+		b.WriteString("<dict>\n")
+		for _, k := range sortedAnyKeys(v) {
+			text("key", k)
+			encodePlistValue(b, v[k])
+		}
+		b.WriteString("</dict>\n")
+	case []any:
+		b.WriteString("<array>\n")
+		for _, x := range v {
+			encodePlistValue(b, x)
+		}
+		b.WriteString("</array>\n")
+	case string:
+		text("string", v)
+	case bool:
+		if v {
+			b.WriteString("<true/>\n")
+		} else {
+			b.WriteString("<false/>\n")
+		}
+	case json.Number:
+		if strings.ContainsAny(string(v), ".eE") {
+			text("real", string(v))
+		} else {
+			text("integer", string(v))
+		}
+	}
+}
+
+// buildAutoLib compiles libauto for the host's simulator architecture with the iOS simulator SDK,
+// once per source version: the result is cached under the user's cache directory.
+func buildAutoLib(ctx context.Context) (string, error) {
+	arch := "arm64"
+	if runtime.GOARCH == "amd64" {
+		arch = "x86_64"
+	}
+	sum := sha256.Sum256(append(append([]byte{}, autoLibSource...), arch...))
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(cache, "simslim", "auto", arch+"-"+hex.EncodeToString(sum[:8]))
+	lib := filepath.Join(dir, autoLibFile)
+	if _, err := os.Stat(lib); err == nil {
+		return lib, nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	tmp, err := os.MkdirTemp(dir, "build")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
+	src := filepath.Join(tmp, "libauto.c")
+	if err := os.WriteFile(src, autoLibSource, 0o644); err != nil {
+		return "", err
+	}
+	out := filepath.Join(tmp, autoLibFile)
+	if err := compileAutoLib(ctx, src, out, arch); err != nil {
+		return "", err
+	}
+	return lib, os.Rename(out, lib)
+}
+
+var compileAutoLib = func(ctx context.Context, src, out, arch string) error {
+	cc := exec.CommandContext(ctx, "xcrun", "-sdk", "iphonesimulator", "clang", "-arch", arch,
+		"-mios-simulator-version-min=18.0", "-O2", "-fblocks", "-dynamiclib", src, "-o", out)
+	if b, err := cc.CombinedOutput(); err != nil {
+		return fmt.Errorf("compile the on-demand library (needs Xcode's iOS simulator SDK): %v: %s", err, strings.TrimSpace(string(b)))
+	}
+	if b, err := exec.CommandContext(ctx, "codesign", "-s", "-", "-f", out).CombinedOutput(); err != nil {
+		return fmt.Errorf("sign the on-demand library: %v: %s", err, strings.TrimSpace(string(b)))
+	}
+	return nil
+}
+
+func copyFile(src, dst string) error {
+	b, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(dst+".tmp", b, 0o755); err != nil {
+		return err
+	}
+	return os.Rename(dst+".tmp", dst)
+}
+
+func setOf(labels []string) map[string]bool {
+	m := make(map[string]bool, len(labels))
+	for _, l := range labels {
+		m[l] = true
+	}
+	return m
+}
+
+func sortedAnyKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func sortedJobLabels(jobs map[string]map[string]any) []string {
+	labels := make([]string, 0, len(jobs))
+	for l := range jobs {
+		labels = append(labels, l)
+	}
+	sort.Strings(labels)
+	return labels
+}

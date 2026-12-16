@@ -116,6 +116,8 @@ simslim profiles <id>    # the launchd labels in one category
 simslim on <udid>        # slim a simulator and reboot it slim
 simslim on <udid> --no-reboot   # slim the current boot session, no reboot
 simslim off <udid>       # put it back to stock
+simslim auto <udid>      # slim it, with services starting when an app needs them (iOS)
+simslim auto off <udid>  # back to a plain slim simulator
 simslim enable <udid> icloud,photos   # turn services back on now, no reboot
 simslim disable <udid> icloud         # turn them off again now
 simslim status <udid>    # managed launchd-label state (not a process count)
@@ -348,6 +350,68 @@ simulator that is not booted, `--save` only writes the file; apply it with
 simslim enable <udid> icloud --save dev.json   # on now, and in dev.json
 simslim watch --profile dev.json               # keeps iCloud on at every boot
 ```
+
+### Services on demand (iOS)
+
+Plain slimming turns services off for good, so an app feature that needs one of
+them fails. `simslim auto` slims an iOS 18.5+ simulator and keeps every service
+available instead: a slimmed service starts when an installed app first asks for
+it, and any service that starts on demand stops again once no app has used it
+for 30 seconds (`--idle`). Memory goes back down when the app is done.
+
+```sh
+simslim auto <udid>               # slim, services on demand; reboots the simulator
+simslim auto <udid> --idle 2m     # keep a service up for 2 minutes after its last use
+simslim status <udid>             # reports "services start on demand"
+simslim auto off <udid>           # back to a plain slim simulator
+```
+
+Measured with a test app that calls 55 system services (calendar, contacts,
+CloudKit, StoreKit, push, widgets, Spotlight, translation, and more):
+
+| | Stock | `on` | `auto` |
+|---|---|---|---|
+| iOS 27.3: memory once booted | 2,646 MB | 688 MB | 491 MB |
+| iOS 27.3: 90 seconds after the app quits | | | 640 MB |
+| iOS 27.3: services that answered | 44 | 36 | 45 |
+| iOS 26.3: memory once booted | 2,935 MB | 1,081 MB | 872 MB |
+| iOS 26.3: services that answered | 44 | | 45 |
+| iOS 18.6: memory once booted | 2,029 MB | 856 MB | 722 MB |
+| iOS 18.6: services that answered | 41 | | 43 |
+
+What stays up after the app quits is mostly built-in apps, app extensions and
+XPC services the app opened (Calendar, a map snapshotter), which auto never stops.
+
+What to expect:
+
+- The first call to a service that is not running starts it, which can take
+  10 to 25 seconds for heavy ones such as calendar, Health, or Wallet. Calls
+  after that are fast until it stops again.
+- Only installed apps start slimmed services. Built-in apps and system
+  processes are refused, as if the service were off: home-screen widgets alone
+  would otherwise start hundreds of MB of services at boot.
+- Services the runtime keeps running, and the few that wedge a simulator when
+  they are missing, are left as they are.
+- The first `auto` compiles a small library with Xcode's iOS simulator SDK and
+  caches it in `~/Library/Caches/simslim/auto/`.
+- `on` and `off` take on-demand services off first. `enable` and `disable`
+  refuse a simulator that uses them, and `watch` leaves it alone. A clone of it
+  comes out plainly slim.
+
+How it works: for each slimmed service, and each other service launchd starts on
+demand, `auto` writes a replacement job into the simulator's own
+`data/Library/LaunchDaemons`. The replacement runs the real daemon with a small
+library loaded (`autolib/libauto.c`). For a slimmed service the library holds
+the service's Mach ports, reads who sent each message, and lets the daemon start
+only for an installed app (or for a service started for one, in the same
+category). The library also watches the daemon's XPC connections and ends the
+daemon once no app has sent a request or held a connection for the idle time.
+A daemon that is still starting or owes a reply is never ended; launchd starts it again on the next request. The original jobs are disabled, and
+the ones outside simslim's categories are recorded in `data/Library/simslim/auto.json`
+so `auto off` and `off` restore exactly those. If the library does not load
+after boot, or launchd refuses a replacement job, `auto` puts the simulator back
+to plain slim and says so. A service the runtime defines twice (one plist per OS
+variant, like `systemstatusd`) is left as it is.
 
 ### Slimming every new simulator, from its first boot
 

@@ -30,6 +30,16 @@ type ServicesOutput struct {
 	Saved        string   `json:"saved,omitempty"`        // the profile file --save created or updated
 }
 
+// AutoResult is returned by `auto` and `auto off`.
+type AutoResult struct {
+	Action      string `json:"action"` // "auto" or "auto-off"
+	UDID        string `json:"udid"`
+	IdleSeconds int    `json:"idleSeconds,omitempty"`
+	Slimmed     int    `json:"slimmed,omitempty"`  // slimmed daemons that start when an installed app asks
+	OnDemand    int    `json:"onDemand,omitempty"` // other on-demand daemons that now also stop when idle
+	Changed     bool   `json:"changed"`
+}
+
 // DroppedCategory lists the managed launchd labels a category has disabled on a
 // simulator, alongside the feature that stops working as a result.
 type DroppedCategory struct {

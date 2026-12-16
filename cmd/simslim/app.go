@@ -66,6 +66,16 @@ func newApp() *cli.Command {
 		{Name: "off", Flags: []cli.Flag{
 			preserveBootStateFlag("return an initially shutdown simulator to shutdown after reconfiguration"),
 		}, Action: cmdOff},
+		{Name: "auto", Flags: []cli.Flag{
+			jsonFlag(),
+			&cli.StringFlag{Name: "profile", Usage: "slim to a JSON profile file (mutually exclusive with --except/--keep)"},
+			&cli.StringFlag{Name: "except", Usage: "comma-separated category IDs to leave fully enabled (see `simslim profiles`)"},
+			&cli.StringFlag{Name: "keep", Usage: "comma-separated launchd labels to keep running"},
+			&cli.DurationFlag{Name: "idle", Usage: "stop a service once no app has used it for this long (0 never stops it)", Value: simslim.DefaultAutoIdle},
+			preserveBootStateFlag("return an initially shutdown simulator to shutdown after reconfiguration"),
+		}, Action: cmdAuto, Commands: []*cli.Command{
+			{Name: "off", Flags: []cli.Flag{jsonFlag()}, Action: cmdAutoOff},
+		}},
 		{Name: "enable", Flags: []cli.Flag{
 			jsonFlag(),
 			&cli.StringFlag{Name: "save", Usage: "also add the services to this profile file, creating it if needed"},
