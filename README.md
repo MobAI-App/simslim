@@ -389,10 +389,15 @@ What to expect:
   after that are fast until it stops again.
 - Only installed apps start slimmed services. Built-in apps and system
   processes are refused, as if the service were off: home-screen widgets alone
-  would otherwise start hundreds of MB of services at boot. The one exception
-  is the push service, which SpringBoard asks for on behalf of apps: it starts
+  would otherwise start hundreds of MB of services at boot. One exception is
+  the push service, which SpringBoard asks for on behalf of apps: it starts
   while an installed app that uses push notifications runs, and stops 30
   seconds after the last one quits.
+- Widgets work the same way: the widget service starts while an installed app
+  with a widget runs or one of its widgets is on the Home Screen, and stops 30
+  seconds after neither is true. Built-in widgets render while it runs. The
+  widget gallery lists an app's widgets while the app runs, in the background
+  is enough; Lock Screen widgets work only while their app runs.
 - Services the runtime keeps running, and the few that wedge a simulator when
   they are missing, are left as they are. So are the services the runtime never
   stops when idle (no `EnablePressuredExit`), such as VoiceOver, the keyboard,

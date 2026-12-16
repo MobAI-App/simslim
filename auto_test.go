@@ -84,6 +84,13 @@ func TestAutoJobReplacesTheRuntimeJob(t *testing.T) {
 	if aps["SIMSLIM_AUTO_PROXIES"] != "/SpringBoard.app/SpringBoard" {
 		t.Errorf("apsd proxies = %v, want SpringBoard, which registers an app for push", aps["SIMSLIM_AUTO_PROXIES"])
 	}
+	if _, ok := aps["SIMSLIM_AUTO_PROXY_WIDGETS"]; ok {
+		t.Error("apsd's proxy asks for push, not widgets")
+	}
+	chrono := env.job(autoJob{label: "com.apple.chronod", job: base})["EnvironmentVariables"].(map[string]any)
+	if chrono["SIMSLIM_AUTO_PROXY_WIDGETS"] != "1" || !strings.Contains(chrono["SIMSLIM_AUTO_PROXIES"].(string), "WidgetRenderer_Default") {
+		t.Errorf("chronod env = %v, want the widget renderer as a proxy asking for widgets", chrono)
+	}
 
 	open := env.job(autoJob{label: "x", job: base, open: true})
 	if _, ok := open["LaunchEvents"]; !ok {
@@ -277,7 +284,7 @@ func TestAutoKeptAreNeverManaged(t *testing.T) {
 
 func TestAutoLibSourceUsesTheEnvironmentAutoWrites(t *testing.T) {
 	env := autoEnv{}.job(autoJob{label: "x", job: job("x", nil), open: true})["EnvironmentVariables"].(map[string]any)
-	aps := (autoEnv{}).job(autoJob{label: "com.apple.apsd", job: job("com.apple.apsd", nil)})["EnvironmentVariables"].(map[string]any)
+	aps := (autoEnv{}).job(autoJob{label: "com.apple.chronod", job: job("com.apple.chronod", nil)})["EnvironmentVariables"].(map[string]any)
 	for k, v := range aps {
 		env[k] = v
 	}

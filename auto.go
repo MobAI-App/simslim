@@ -51,8 +51,15 @@ var autoKept = map[string]bool{
 }
 
 // autoProxies names the system processes that ask a slimmed daemon on an app's behalf: SpringBoard registers
-// apps for push with apsd. Their request waits until such an app runs, and apsd then lives as long as it.
-var autoProxies = map[string][]string{"com.apple.apsd": {"/SpringBoard.app/SpringBoard"}}
+// apps for push with apsd, and SpringBoard and the widget renderer ask chronod for widgets. The daemon starts
+// while an installed app that uses it runs or, for chronod, while one of its widgets is on the Home Screen.
+var autoProxies = map[string][]string{
+	"com.apple.apsd":    {"/SpringBoard.app/SpringBoard"},
+	"com.apple.chronod": {"/SpringBoard.app/SpringBoard", "/WidgetRenderer_Default.app/WidgetRenderer_Default"},
+}
+
+// autoWidgetProxied are the daemons whose proxies ask for widgets rather than push.
+var autoWidgetProxied = map[string]bool{"com.apple.chronod": true}
 
 // autoLaunchTriggers start a job without a request, so a slimmed daemon's replacement drops them.
 var autoLaunchTriggers = []string{"LaunchEvents", "RunAtLoad", "KeepAlive", "StartInterval", "StartCalendarInterval", "WatchPaths", "QueueDirectories", "Sockets"}
@@ -433,6 +440,9 @@ func (e autoEnv) job(j autoJob) map[string]any {
 		env["SIMSLIM_AUTO_OPEN"] = "1"
 	} else if p := autoProxies[j.label]; len(p) > 0 {
 		env["SIMSLIM_AUTO_PROXIES"] = strings.Join(p, ",")
+		if autoWidgetProxied[j.label] {
+			env["SIMSLIM_AUTO_PROXY_WIDGETS"] = "1"
+		}
 	}
 	out["EnvironmentVariables"] = env
 	out["Label"] = autoJobPrefix + j.label
@@ -590,7 +600,7 @@ func buildAutoLib(ctx context.Context) (string, error) {
 
 var compileAutoLib = func(ctx context.Context, src, out, arch string) error {
 	cc := exec.CommandContext(ctx, "xcrun", "-sdk", "iphonesimulator", "clang", "-arch", arch,
-		"-mios-simulator-version-min=18.0", "-O2", "-fblocks", "-dynamiclib", src, "-o", out)
+		"-mios-simulator-version-min=18.0", "-O2", "-fblocks", "-dynamiclib", "-framework", "CoreFoundation", src, "-o", out)
 	if b, err := cc.CombinedOutput(); err != nil {
 		return fmt.Errorf("compile the on-demand library (needs Xcode's iOS simulator SDK): %v: %s", err, strings.TrimSpace(string(b)))
 	}
