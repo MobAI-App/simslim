@@ -44,6 +44,9 @@ var Categories = []Category{
 			// connection in a tight loop while navd is down and floods the
 			// unified log; shared with the connectivity category.
 			"com.apple.navd",
+			// An interactive widget's button runs an App Intent, which chronod looks up in
+			// linkd's registry; shared with the other category.
+			"com.apple.linkd",
 		},
 	},
 	{

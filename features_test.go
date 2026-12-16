@@ -74,6 +74,9 @@ func TestWidgetsDiagnoseDisabledNavd(t *testing.T) {
 	if report.OK || len(report.Features) != 1 || !reflect.DeepEqual(report.Features[0].Disabled, []string{"com.apple.navd"}) {
 		t.Errorf("doctor must report widgets kept without navd: %+v", report)
 	}
+	if DiagnoseFeatures(features, map[string]bool{"com.apple.linkd": true}).OK {
+		t.Error("doctor must report widgets kept without linkd: widget buttons fail")
+	}
 }
 
 func TestFilesRecentsDiagnoseDisabledSearchd(t *testing.T) {
