@@ -155,8 +155,9 @@ into one dylib on first use and cached under `~/Library/Caches/simslim/auto/`. A
 services and starts the daemon only when an installed app (or a daemon started for one, sharing a
 category) asks; anyone else is refused, as if it were disabled. The exception is a proxy in
 `autoProxies` (SpringBoard for apsd, which registers apps for push): a refusal sends its client into a
-growing reconnect backoff that drops the app's request, so its message is parked (the port taken out of
-the gate's set, the message left queued) until an installed app with `aps-environment` runs. apsd then
+growing reconnect backoff that drops the app's request, so its message is parked (taken off the port and held, so the senders behind it are still refused)
+until an installed app with `aps-environment` runs; at hand-over the held request fails once, and the proxy
+reconnects 0.1 s later to the daemon now serving. apsd then
 starts with that app as its parent and lives as long as it, plus `--idle`. chronod's proxies (SpringBoard,
 the widget renderer) are refused instead, as they ask again every few seconds, until an installed app with a
 WidgetKit extension runs or has a widget in SpringBoard's `IconState.plist`; the same test keeps chronod up,

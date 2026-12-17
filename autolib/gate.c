@@ -19,7 +19,7 @@ kern_return_t bootstrap_check_in(mach_port_t bp, const char *name, mach_port_t *
 static const char appMarker[] = "/data/Containers/Bundle/Application/";
 
 enum { maxPorts = 64, maxClients = 32, maxHeld = 64, loopDenies = 20, loopWindow = 10, holdMs = 1000, waitIdleMs = 10000 };
-enum { maxLog = 1 << 20, parkCheckMs = 1500 };
+enum { maxLog = 1 << 20, parkCheckMs = 250 };
 
 char dir[1024], label[256], myCats[1024], appsDir[1100], iconState[1200], parentPath[4096];
 int idleLimit, open_, handedOver;
@@ -150,6 +150,14 @@ static void release(int force) {
     nheld = j;
 }
 
+// failParked fails each parked proxy request once, after hand-over: the proxy retries in 0.1 s, to the daemon now serving.
+static void failParked(mach_msg_header_t **parked, int n) {
+    for (int i = 0; i < n; i++) {
+        mach_msg_destroy(parked[i]);
+        free(parked[i]);
+    }
+}
+
 __attribute__((constructor)) static void start(void) {
     const char *d = getenv("SIMSLIM_AUTO_DIR"), *l = getenv("SIMSLIM_AUTO_LABEL");
     unsetenv("DYLD_INSERT_LIBRARIES");
@@ -193,7 +201,8 @@ __attribute__((constructor)) static void start(void) {
         }
     }
     long lastMsg = nowMs();
-    int parked[maxPorts] = {0}, nparked = 0;
+    mach_msg_header_t *parked[maxHeld];
+    int nparked = 0;
     for (;;) {
         long wait = nparked ? parkCheckMs : waitIdleMs - (nowMs() - lastMsg);
         for (int k = 0; k < nheld; k++)
@@ -212,6 +221,7 @@ __attribute__((constructor)) static void start(void) {
             parentPid = appPid, snprintf(parentPath, sizeof parentPath, "%s", appPath);
             release(1);
             handOver(set, ports, n);
+            failParked(parked, nparked);
             return;
         }
         if (kr == MACH_RCV_TIMED_OUT) {
@@ -221,7 +231,6 @@ __attribute__((constructor)) static void start(void) {
         }
         lastMsg = nowMs();
         for (int k = 0; k < n; k++) {
-            if (parked[k]) continue;
             mach_msg_audit_trailer_t tr;
             mach_msg_type_number_t trsz = sizeof tr;
             mach_port_seqno_t seq = 0;
@@ -234,8 +243,8 @@ __attribute__((constructor)) static void start(void) {
             int pid = tr.msgh_audit.val[5];
             char path[4096] = "", theirCats[1024], via[1024] = "";
             proc_pidpath(pid, path, sizeof path);
-            // A proxy asks for an app: start once that app runs (or its widget is placed). Until then a push proxy
-            // waits, as a refusal drops its request in a backoff; a widget proxy is refused, as it asks again soon.
+            // A proxy asks for an app: start once that app runs (or its widget is placed). Until then a push proxy's request
+            // is taken off the port and waits, as a refusal drops it in a backoff; a widget proxy is refused, as it asks again soon.
             int proxy = isProxy(path) && !isApp(path);
             char want[4096];
             pid_t wanted = proxy ? wantedApp(want, sizeof want) : 0;
@@ -245,12 +254,19 @@ __attribute__((constructor)) static void start(void) {
                 if (wanted > 0) parentPid = wanted, snprintf(parentPath, sizeof parentPath, "%s", want);
                 release(1);
                 handOver(set, ports, n);
+                failParked(parked, nparked);
                 return;
             }
             if (proxy && !widgets) {
+                mach_msg_size_t psz = sz + MAX_TRAILER_SIZE;
+                mach_msg_header_t *m = malloc(psz);
+                if (mach_msg(m, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, psz, ports[k], 0, MACH_PORT_NULL) != KERN_SUCCESS) {
+                    free(m);
+                    continue;
+                }
                 logf_("parked %s (%s)", path, names[k]);
-                mach_port_extract_member(mach_task_self(), ports[k], set);
-                parked[k] = 1, nparked++;
+                if (nparked < maxHeld) parked[nparked++] = m;
+                else mach_msg_destroy(m), free(m);
                 continue;
             }
             int app = isApp(path);
@@ -261,6 +277,7 @@ __attribute__((constructor)) static void start(void) {
                 if (dep) parentPid = pid, snprintf(parentPath, sizeof parentPath, "%s", path);
                 release(1);
                 handOver(set, ports, n);
+                failParked(parked, nparked);
                 return;
             }
             // Anyone else is refused, as if the daemon were disabled; a client retrying in a tight loop
