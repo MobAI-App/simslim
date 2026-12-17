@@ -222,7 +222,10 @@ func EnableAuto(ctx context.Context, set, udid string, p Profile, idle time.Dura
 // autoDesired is the profile's disabled labels plus the managed ones auto replaced with an open job:
 // ensure re-enables any managed label it is not told to keep disabled.
 func autoDesired(p Profile, open []string) map[string]bool {
-	desired := p.Desired()
+	return withAutoOpen(p.Desired(), open)
+}
+
+func withAutoOpen(desired map[string]bool, open []string) map[string]bool {
 	managed := managedSet()
 	for _, l := range open {
 		if managed[l] {
@@ -230,6 +233,29 @@ func autoDesired(p Profile, open []string) map[string]bool {
 		}
 	}
 	return desired
+}
+
+// carryAutoToClone keeps `simslim auto` on a shut-down clone, whose job plists already name the clone.
+// launchd's overrides are kept per UDID outside the device, so auto's own disables are written again,
+// and what the source's boots left (started daemons, the ready file, the log) is cleared.
+func carryAutoToClone(d Device) (autoState, bool, error) {
+	st, err := readAutoState(d)
+	if errors.Is(err, fs.ErrNotExist) {
+		return st, false, nil
+	}
+	if err != nil {
+		return st, false, err
+	}
+	dir := autoDir(d)
+	if err := os.RemoveAll(filepath.Join(dir, "started")); err != nil {
+		return st, false, err
+	}
+	for _, f := range []string{"ready", "auto.log"} {
+		if err := os.Remove(filepath.Join(dir, f)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return st, false, err
+		}
+	}
+	return st, true, writeDisabledStore(d.UDID, st.Disabled, nil)
 }
 
 // DisableAuto removes auto from a simulator and leaves it plainly slim, in the boot state it was in.

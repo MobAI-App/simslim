@@ -410,8 +410,9 @@ What to expect:
 - The first `auto` compiles a small library with Xcode's iOS simulator SDK and
   caches it in `~/Library/Caches/simslim/auto/`.
 - `on` and `off` take on-demand services off first. `enable` and `disable`
-  refuse a simulator that uses them, and `watch` leaves it alone. A clone of it
-  comes out plainly slim.
+  refuse a simulator that uses them, and `watch` leaves it alone.
+- `simslim clone` keeps on-demand services on the clone, with the source's
+  profile and idle time.
 
 To see what an app actually needs, run it (or its tests) under `auto`, then ask:
 

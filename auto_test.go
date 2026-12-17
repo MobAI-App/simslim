@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -326,5 +328,49 @@ func TestAutoDesiredKeepsManagedOpenJobsDisabled(t *testing.T) {
 		if !got[l] {
 			t.Errorf("profile label %s missing", l)
 		}
+	}
+}
+
+func TestCarryAutoToCloneRewritesItsDisablesForTheClone(t *testing.T) {
+	useTempStoreRoot(t)
+	clone := Device{UDID: "CLONE-1", DataPath: t.TempDir()}
+	if err := os.MkdirAll(filepath.Join(autoDir(clone), "started"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"started/123", "ready", "auto.log", autoLibFile} {
+		if err := os.WriteFile(filepath.Join(autoDir(clone), f), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := autoState{IdleSeconds: 30, Jobs: []string{autoJobPrefix + "open.one"}, Disabled: []string{"open.one", "open.two"}}
+	if err := writeAutoState(clone, st); err != nil {
+		t.Fatal(err)
+	}
+	got, auto, err := carryAutoToClone(clone)
+	if err != nil || !auto || !reflect.DeepEqual(got, st) {
+		t.Fatalf("carryAutoToClone = %v, %v, %v; want the source's state", got, auto, err)
+	}
+	entries, err := readStoreEntries(clone.UDID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]bool{"open.one": true, "open.two": true}; !reflect.DeepEqual(entries, want) {
+		t.Errorf("clone store = %v, want %v", entries, want)
+	}
+	for _, f := range []string{"started", "ready", "auto.log"} {
+		if _, err := os.Stat(filepath.Join(autoDir(clone), f)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s from the source's boots is still in the clone", f)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(autoDir(clone), autoLibFile)); err != nil || !AutoEnabled(clone) {
+		t.Errorf("the clone lost auto: library %v, enabled %v", err, AutoEnabled(clone))
+	}
+
+	plain := Device{UDID: "CLONE-2", DataPath: t.TempDir()}
+	if _, auto, err := carryAutoToClone(plain); err != nil || auto {
+		t.Errorf("carryAutoToClone on a plain clone = %v, %v; want nothing to carry", auto, err)
+	}
+	if entries, _ := readStoreEntries(plain.UDID); len(entries) != 0 {
+		t.Errorf("a plain clone's store was written: %v", entries)
 	}
 }

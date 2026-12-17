@@ -173,6 +173,9 @@ daemon's service ports: they merge with the receive right it checks in, and its 
 the one exception to "only managed labels are mutated"**: auto disables the unmanaged on-demand jobs
 it replaces, listed in `data/Library/simslim/auto.json` before boot, so `auto off`, `on`, `off`
 (`ensureDevice` removes auto unless asked to keep it) and a failed setup restore exactly those.
+A `simslim clone` keeps auto (`restoreCloneProfile`): the clone's job plists are already rebased to its
+UDID, so `carryAutoToClone` writes those disables to the clone's store, clears the source's boot files
+(`started/`, `ready`, the log), and the clone is checked with `checkAuto`.
 An open job must have `EnablePressuredExit`: launchd never stops a job without it, so plain slim leaves
 it up, and some (VoiceOver, kbd) work with no request to show for it. `autoKept` (the forbidden labels
 except `nanotimekitcompaniond`, plus `nsurlsessiond`, whose idle exit would cut a suspended app's
