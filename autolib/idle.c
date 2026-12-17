@@ -33,7 +33,11 @@ static void auto_set_event_handler(xpc_connection_t c, xpc_handler_t h) {
     __block int appConn = isAppPid(peer_pid(c));
     if (appConn) appConns++;
     xpc_connection_set_event_handler(c, ^(xpc_object_t e) {
-        if (xpc_get_type(e) == XPC_TYPE_DICTIONARY && (open_ || isAppPid(peer_pid(c)))) lastUse = time(0);
+        if (xpc_get_type(e) == XPC_TYPE_DICTIONARY) {
+            pid_t p = peer_pid(c);
+            if (open_ || isAppPid(p)) lastUse = time(0);
+            if (p == starterPid) starterServed = 1;
+        }
         if (e == XPC_ERROR_CONNECTION_INVALID && appConn) appConn = 0, appConns--, lastUse = time(0);
         h(e);
     });
@@ -41,6 +45,13 @@ static void auto_set_event_handler(xpc_connection_t c, xpc_handler_t h) {
 
 __attribute__((used)) static struct { const void *replacement, *original; } interposers[]
     __attribute__((section("__DATA,__interpose"))) = {{(const void *)auto_set_event_handler, (const void *)xpc_connection_set_event_handler}};
+
+// awaited: the app that started the daemon is still waiting for it to read its request, for up to startupLimit.
+static int awaited(void) {
+    char path[4096] = "";
+    return starterPid > 0 && !starterServed && time(0) - handedAt < startupLimit &&
+        proc_pidpath(starterPid, path, sizeof path) > 0 && !strcmp(path, starterPath);
+}
 
 // busy: the daemon is still starting (it has set no XPC handler yet) or owes replies; a count of owed
 // replies that holds for restAfter seconds is the daemon at rest, not a request.
@@ -65,7 +76,7 @@ void *idleWatch(void *arg) {
     int step = idleLimit < 2 ? idleLimit : 2;
     for (;;) {
         sleep(step);
-        if (appConns > 0 || parentAlive() || busy()) lastUse = time(0);
+        if (appConns > 0 || parentAlive() || awaited() || busy()) lastUse = time(0);
         if (time(0) - lastUse >= idleLimit) {
             // A proxied daemon stays up while what its proxy asks for is still there: an app that uses it, or a placed widget.
             pid_t p = *proxies ? wantedApp(parentPath, sizeof parentPath) : 0;

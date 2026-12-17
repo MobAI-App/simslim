@@ -23,7 +23,9 @@ enum { maxLog = 1 << 20, parkCheckMs = 250 };
 
 char dir[1024], label[256], myCats[1024], appsDir[1100], iconState[1200], parentPath[4096];
 int idleLimit, open_, handedOver;
-pid_t parentPid;
+pid_t parentPid, starterPid;
+char starterPath[4096];
+_Atomic int starterServed;
 _Atomic long lastUse;
 long handedAt;
 static char logPath[1100], startedDir[1100];
@@ -275,6 +277,7 @@ __attribute__((constructor)) static void start(void) {
                 logf_("started for %s (%s)", path, names[k]);
                 recordStarted(app ? myCats : via);
                 if (dep) parentPid = pid, snprintf(parentPath, sizeof parentPath, "%s", path);
+                else starterPid = pid, snprintf(starterPath, sizeof starterPath, "%s", path);
                 release(1);
                 handOver(set, ports, n);
                 failParked(parked, nparked);

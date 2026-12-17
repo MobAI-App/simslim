@@ -16,6 +16,10 @@ extern int idleLimit, open_;
 // A daemon started for an app or another daemon lives as long as its parent.
 extern pid_t parentPid;
 extern char parentPath[4096];
+// The app whose request started the daemon, kept waiting on until the daemon reads it (healthd first loads its plugins).
+extern pid_t starterPid;
+extern char starterPath[4096];
+extern _Atomic int starterServed;
 // Shared by the gate and the idle watch once the daemon is handed over.
 extern int handedOver;
 extern _Atomic long lastUse;

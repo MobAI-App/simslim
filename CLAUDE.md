@@ -165,7 +165,8 @@ so start and idle exit never loop. The library links CoreFoundation to read thos
 starts for anyone. Either way the daemon exits after `--idle` (30s) with no app request and no open
 app connection, which the library sees by interposing `xpc_connection_set_event_handler`; it also
 never exits before the daemon has set its first XPC handler (a slow start under DYLD_INSERT, capped at
-2 minutes) or while it holds more send-once (reply) rights than at rest. Never take rights to the
+2 minutes), before it has read the request of the app that started it while that app runs (healthd loads its
+plugins for 10-60 s first; also capped at 2 minutes), or while it holds more send-once (reply) rights than at rest. Never take rights to the
 daemon's service ports: they merge with the receive right it checks in, and its services stop replying. **This is
 the one exception to "only managed labels are mutated"**: auto disables the unmanaged on-demand jobs
 it replaces, listed in `data/Library/simslim/auto.json` before boot, so `auto off`, `on`, `off`
