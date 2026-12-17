@@ -394,7 +394,9 @@ What to expect:
   while an installed app that uses push notifications runs, and stops 30
   seconds after the last one quits.
 - Services the runtime keeps running, and the few that wedge a simulator when
-  they are missing, are left as they are.
+  they are missing, are left as they are. So is `nsurlsessiond`: a background
+  download keeps going after its app is suspended, which sends no requests.
+  (The simulator does not run `BGTaskScheduler` tasks, stock or slim.)
 - The first `auto` compiles a small library with Xcode's iOS simulator SDK and
   caches it in `~/Library/Caches/simslim/auto/`.
 - `on` and `off` take on-demand services off first. `enable` and `disable`

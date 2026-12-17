@@ -166,7 +166,8 @@ daemon's service ports: they merge with the receive right it checks in, and its 
 the one exception to "only managed labels are mutated"**: auto disables the unmanaged on-demand jobs
 it replaces, listed in `data/Library/simslim/auto.json` before boot, so `auto off`, `on`, `off`
 (`ensureDevice` removes auto unless asked to keep it) and a failed setup restore exactly those.
-`autoKept` (the forbidden labels except `nanotimekitcompaniond`) and jobs the runtime disables itself
+`autoKept` (the forbidden labels except `nanotimekitcompaniond`, plus `nsurlsessiond`, whose idle exit
+would cut a suspended app's background download) and jobs the runtime disables itself
 are never replaced. `readJobs` skips a label with more than one plist (launchd picks one by OS variant). After boot
 `checkAuto` reads the disables back, scans the launchd.log written since the boot for replacement
 jobs launchd refused, and waits for the library's `ready` file; if any fails the device falls back

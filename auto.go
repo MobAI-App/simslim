@@ -39,8 +39,10 @@ const (
 	autoLibFile   = "libauto.dylib"
 )
 
-// autoKept are on-demand jobs auto leaves as they are: they wedge a simulator when they are missing.
+// autoKept are on-demand jobs auto leaves as they are: most wedge a simulator when they are missing, and
+// nsurlsessiond keeps a background transfer going for a suspended app, which sends it no requests.
 var autoKept = map[string]bool{
+	"com.apple.nsurlsessiond": true,
 	"com.apple.nanoregistryd": true, "com.apple.nanoregistrylaunchd": true, "com.apple.nanoprefsyncd.2": true,
 	"com.apple.nanobackupd": true, "com.apple.sleepd": true, "com.apple.appprotectiond": true,
 	"com.apple.ManagedSettingsAgent": true, "com.apple.managedconfiguration.profiled": true,

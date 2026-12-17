@@ -253,6 +253,13 @@ func TestAutoLibCompilesForTheSimulator(t *testing.T) {
 	}
 }
 
+func TestPlanAutoLeavesBackgroundTransfersAlone(t *testing.T) {
+	jobs := map[string]map[string]any{"com.apple.nsurlsessiond": job("com.apple.nsurlsessiond", nil)}
+	if plan := planAuto(jobs, nil, func(string) bool { return false }); len(plan.onDemand)+len(plan.slimmed) != 0 {
+		t.Errorf("nsurlsessiond was replaced, so its idle exit would cut a suspended app's background download: %+v", plan)
+	}
+}
+
 func TestAutoKeptAreNeverManaged(t *testing.T) {
 	managed := managedSet()
 	for l := range autoKept {
