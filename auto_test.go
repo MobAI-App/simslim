@@ -77,6 +77,16 @@ func TestAutoJobReplacesTheRuntimeJob(t *testing.T) {
 	if base["Label"] != "x" || base["RunAtLoad"] != true {
 		t.Error("the runtime's job was modified")
 	}
+	// The gate drops an Adaptive daemon's boost, so it would start throttled; Background stays as it is.
+	for in, want := range map[string]string{"": "Interactive", "Adaptive": "Interactive", "Interactive": "Interactive", "Background": "Background"} {
+		b := job("x", map[string]any{})
+		if in != "" {
+			b["POSIXSpawnType"] = in
+		}
+		if got := env.job(autoJob{label: "x", job: b})["POSIXSpawnType"]; got != want {
+			t.Errorf("POSIXSpawnType %q became %v, want %s", in, got, want)
+		}
+	}
 
 	if _, ok := got["SIMSLIM_AUTO_PROXIES"]; ok {
 		t.Error("a daemon without proxies must not get SIMSLIM_AUTO_PROXIES")
