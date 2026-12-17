@@ -332,6 +332,19 @@ func TestAutoDesiredKeepsManagedOpenJobsDisabled(t *testing.T) {
 }
 
 // autoCloneFixture writes a complete auto setup for open.one and open.two to a temp clone.
+func TestWithoutAutoOpenKeepsTheProfilesEnabledJobs(t *testing.T) {
+	d, _ := autoCloneFixture(t, "SRC")
+	// Read back from a booted auto device, open.one looks slimmed: auto disabled it for its replacement.
+	got := withoutAutoOpen(map[string]bool{"open.one": true, "slim.x": true}, d)
+	if want := map[string]bool{"slim.x": true}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	plain := Device{UDID: "P", DataPath: t.TempDir()}
+	if got := withoutAutoOpen(map[string]bool{"open.one": true}, plain); !got["open.one"] {
+		t.Errorf("a device without auto lost a slimmed label: %v", got)
+	}
+}
+
 func autoCloneFixture(t *testing.T, udid string) (Device, autoState) {
 	t.Helper()
 	clone := Device{UDID: udid, DataPath: t.TempDir()}

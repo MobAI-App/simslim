@@ -84,7 +84,7 @@ func CloneDevice(ctx context.Context, udid, name string) (newUDID string, err er
 	if err != nil {
 		return "", fmt.Errorf("capture source service profile: %w", err)
 	}
-	desired := desiredCloneDisabled(disabled)
+	desired := withoutAutoOpen(desiredCloneDisabled(disabled), Device{UDID: udid, DataPath: sourceDataDirectory})
 	if err := Shutdown(ctx, source.Set, udid); err != nil {
 		return "", fmt.Errorf("shutdown source before cloning: %w", err)
 	}
@@ -245,7 +245,7 @@ func RepairClonedDevice(ctx context.Context, sourceUDID, cloneUDID string) (err 
 	if err != nil {
 		return fmt.Errorf("capture cloned service profile: %w", err)
 	}
-	desired := desiredCloneDisabled(disabled)
+	desired := withoutAutoOpen(desiredCloneDisabled(disabled), Device{UDID: cloneUDID, DataPath: paths.cloneDataDirectory})
 	if _, err := ensure(ctx, clone.Set, cloneUDID, desired, nil); err != nil {
 		return fmt.Errorf("restore repaired clone service profile: %w", err)
 	}

@@ -259,6 +259,17 @@ func carryAutoToClone(d Device) (autoState, bool, error) {
 	return st, true, writeDisabledStore(d.UDID, st.Disabled, nil)
 }
 
+// withoutAutoOpen drops from a profile read back from d the jobs auto disabled only to replace them with
+// on-demand ones: the profile keeps those enabled, so plain slim must not disable them.
+func withoutAutoOpen(desired map[string]bool, d Device) map[string]bool {
+	if st, err := readAutoState(d); err == nil {
+		for _, l := range st.Disabled {
+			delete(desired, l)
+		}
+	}
+	return desired
+}
+
 // completeAuto reports whether the library and every disabled job's replacement are on the device,
 // so carrying auto's disables never leaves a job with nothing in its place.
 func completeAuto(d Device, st autoState) bool {

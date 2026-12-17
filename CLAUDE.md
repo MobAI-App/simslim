@@ -178,7 +178,8 @@ UDID, so `carryAutoToClone` writes those disables to the clone's store, clears t
 (`started/`, `ready`, the log), and the clone is checked with `checkAuto`. Auto state that is unreadable or
 has a disabled job without its replacement or library (`completeAuto`) is removed instead, and a failed
 check falls back to plain slim, so a clone is never deleted for auto alone. `repair-clone` leaves a clone
-plainly slim.
+plainly slim. A profile read back from a booted auto device shows the jobs auto replaced with open ones as
+disabled; `withoutAutoOpen` drops them, so plain slim keeps them enabled as the profile does.
 An open job must have `EnablePressuredExit`: launchd never stops a job without it, so plain slim leaves
 it up, and some (VoiceOver, kbd) work with no request to show for it. `autoKept` (the forbidden labels
 except `nanotimekitcompaniond`, plus `nsurlsessiond`, whose idle exit would cut a suspended app's
