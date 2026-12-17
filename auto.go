@@ -363,8 +363,9 @@ type autoPlan struct {
 }
 
 // planAuto picks the jobs to replace. A slimmed (desired-disabled) job with Mach services starts only
-// for apps. Any other job that launchd starts on demand gets the idle exit, unless it is in autoKept
-// or the runtime itself disabled it (stockDisabled).
+// for apps. Any other job that launchd starts on demand, and may stop when idle (EnablePressuredExit),
+// gets the idle exit, unless it is in autoKept or the runtime itself disabled it (stockDisabled).
+// launchd never stops a job without EnablePressuredExit, so neither does auto: plain slim leaves it up.
 func planAuto(jobs map[string]map[string]any, desired map[string]bool, stockDisabled func(string) bool) autoPlan {
 	var plan autoPlan
 	for _, label := range sortedJobLabels(jobs) {
@@ -376,7 +377,7 @@ func planAuto(jobs map[string]map[string]any, desired map[string]bool, stockDisa
 		switch {
 		case desired[label]:
 			plan.slimmed = append(plan.slimmed, autoJob{label: label, job: job})
-		case autoKept[label] || stockDisabled(label) || runsAlways(job):
+		case autoKept[label] || stockDisabled(label) || runsAlways(job) || job["EnablePressuredExit"] != true:
 		default:
 			plan.onDemand = append(plan.onDemand, autoJob{label: label, job: job, open: true})
 			plan.open = append(plan.open, label)

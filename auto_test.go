@@ -23,12 +23,13 @@ func TestPlanAutoPicksSlimmedAndOnDemandJobs(t *testing.T) {
 	jobs := map[string]map[string]any{
 		"slimmed":          job("slimmed", map[string]any{"RunAtLoad": true}),
 		"slimmed.noports":  {"Label": "slimmed.noports", "Program": "/x"},
-		"ondemand":         job("ondemand", map[string]any{"LaunchEvents": map[string]any{}}),
-		"keepalive.false":  job("keepalive.false", map[string]any{"KeepAlive": false}),
+		"ondemand":         job("ondemand", map[string]any{"LaunchEvents": map[string]any{}, "EnablePressuredExit": true}),
+		"keepalive.false":  job("keepalive.false", map[string]any{"KeepAlive": false, "EnablePressuredExit": true}),
+		"never.stopped":    job("never.stopped", map[string]any{"EnableTransactions": true}),
 		"runatload":        job("runatload", map[string]any{"RunAtLoad": true}),
 		"keepalive":        job("keepalive", map[string]any{"KeepAlive": map[string]any{"SuccessfulExit": false}}),
-		"stock.disabled":   job("stock.disabled", nil),
-		"com.apple.sleepd": job("com.apple.sleepd", nil),
+		"stock.disabled":   job("stock.disabled", map[string]any{"EnablePressuredExit": true}),
+		"com.apple.sleepd": job("com.apple.sleepd", map[string]any{"EnablePressuredExit": true}),
 	}
 	desired := map[string]bool{"slimmed": true, "slimmed.noports": true}
 	plan := planAuto(jobs, desired, func(l string) bool { return l == "stock.disabled" })
@@ -254,7 +255,7 @@ func TestAutoLibCompilesForTheSimulator(t *testing.T) {
 }
 
 func TestPlanAutoLeavesBackgroundTransfersAlone(t *testing.T) {
-	jobs := map[string]map[string]any{"com.apple.nsurlsessiond": job("com.apple.nsurlsessiond", nil)}
+	jobs := map[string]map[string]any{"com.apple.nsurlsessiond": job("com.apple.nsurlsessiond", map[string]any{"EnablePressuredExit": true})}
 	if plan := planAuto(jobs, nil, func(string) bool { return false }); len(plan.onDemand)+len(plan.slimmed) != 0 {
 		t.Errorf("nsurlsessiond was replaced, so its idle exit would cut a suspended app's background download: %+v", plan)
 	}

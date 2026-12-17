@@ -157,7 +157,7 @@ category) asks; anyone else is refused, as if it were disabled. The exception is
 growing reconnect backoff that drops the app's request, so its message is parked (taken off the port and held, so the senders behind it are still refused)
 until an installed app with `aps-environment` runs; at hand-over the held request fails once, and the proxy
 reconnects 0.1 s later to the daemon now serving. apsd then
-starts with that app as its parent and lives as long as it, plus `--idle`. An open job (every other on-demand job)
+starts with that app as its parent and lives as long as it, plus `--idle`. An open job (every other on-demand job with `EnablePressuredExit`)
 starts for anyone. Either way the daemon exits after `--idle` (30s) with no app request and no open
 app connection, which the library sees by interposing `xpc_connection_set_event_handler`; it also
 never exits before the daemon has set its first XPC handler (a slow start under DYLD_INSERT, capped at
@@ -166,8 +166,10 @@ daemon's service ports: they merge with the receive right it checks in, and its 
 the one exception to "only managed labels are mutated"**: auto disables the unmanaged on-demand jobs
 it replaces, listed in `data/Library/simslim/auto.json` before boot, so `auto off`, `on`, `off`
 (`ensureDevice` removes auto unless asked to keep it) and a failed setup restore exactly those.
-`autoKept` (the forbidden labels except `nanotimekitcompaniond`, plus `nsurlsessiond`, whose idle exit
-would cut a suspended app's background download) and jobs the runtime disables itself
+An open job must have `EnablePressuredExit`: launchd never stops a job without it, so plain slim leaves
+it up, and some (VoiceOver, kbd) work with no request to show for it. `autoKept` (the forbidden labels
+except `nanotimekitcompaniond`, plus `nsurlsessiond`, whose idle exit would cut a suspended app's
+background download) and jobs the runtime disables itself
 are never replaced. `readJobs` skips a label with more than one plist (launchd picks one by OS variant). After boot
 `checkAuto` reads the disables back, scans the launchd.log written since the boot for replacement
 jobs launchd refused, and waits for the library's `ready` file; if any fails the device falls back
