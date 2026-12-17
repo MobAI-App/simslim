@@ -21,11 +21,12 @@ static int nusers;
 static pthread_mutex_t usersLock = PTHREAD_MUTEX_INITIALIZER;
 
 // noteUse logs the first request each app sends, so `simslim auto report` can tell which apps used the daemon.
+// The last maxUsers apps are remembered, so a busy daemon logs each app once, not every request.
 static void noteUse(pid_t pid) {
     int seen = 0;
     pthread_mutex_lock(&usersLock);
-    for (int i = 0; i < nusers; i++) seen |= users[i] == pid;
-    if (!seen && nusers < maxUsers) users[nusers++] = pid;
+    for (int i = 0; i < (nusers < maxUsers ? nusers : maxUsers); i++) seen |= users[i] == pid;
+    if (!seen) users[nusers++ % maxUsers] = pid;
     pthread_mutex_unlock(&usersLock);
     char path[4096] = "";
     if (!seen && proc_pidpath(pid, path, sizeof path) > 0) logf_("used by %s%s", path, "");
