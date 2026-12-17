@@ -1,8 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"text/tabwriter"
 	"time"
 
 	cli "github.com/urfave/cli/v3"
@@ -84,4 +90,84 @@ func restoreShutdown(ctx context.Context, cmd *cli.Command, device simslim.Devic
 		}
 	}
 	return operationErr
+}
+
+// cmdAutoReport shows what a simulator's on-demand services did: which ones apps started or used.
+func cmdAutoReport(ctx context.Context, cmd *cli.Command) error {
+	udid, err := oneUDID(cmd.Args().Slice())
+	if err != nil {
+		return err
+	}
+	var since time.Time
+	if d := cmd.Duration("since"); d > 0 {
+		since = time.Now().Add(-d)
+	}
+	rep, err := simslim.ReportAuto(ctx, "", udid, since)
+	if err != nil {
+		return err
+	}
+	if cmd.Bool("json") {
+		return writeJSON(rep)
+	}
+	printAutoReport(os.Stdout, rep)
+	return nil
+}
+
+func printAutoReport(w io.Writer, rep simslim.AutoReport) {
+	if rep.From == "" {
+		fmt.Fprintln(w, "Nothing logged yet.")
+		return
+	}
+	from, _ := time.Parse(time.RFC3339, rep.From)
+	fmt.Fprintf(w, "On-demand services since %s:\n", from.Local().Format("Jan 2 15:04:05"))
+	var table bytes.Buffer
+	tw := tabwriter.NewWriter(&table, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "SERVICE\tFOR\tRUNS\tLAST USED\tNOW")
+	var rows, rest, refused int
+	for _, s := range rep.Services {
+		if len(s.Refused) > 0 {
+			refused++
+		}
+		var names []string
+		for _, c := range append(append([]simslim.AutoClient{}, s.StartedFor...), s.UsedBy...) {
+			if !slices.Contains(names, c.Name) {
+				names = append(names, c.Name)
+			}
+		}
+		if len(names) == 0 {
+			if !s.Slimmed && s.IdleExits > 0 {
+				rest++
+			}
+			continue
+		}
+		label, now, last := s.Label, "stopped", ""
+		if s.Slimmed {
+			label += " (slimmed)"
+		}
+		if s.Running {
+			now = "running"
+		} else if !rep.Booted {
+			now = "-"
+		}
+		if t, err := time.Parse(time.RFC3339, s.LastUsed); err == nil {
+			last = t.Local().Format("15:04:05")
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\n", label, strings.Join(names, ", "), s.Runs, last, now)
+		rows++
+	}
+	tw.Flush()
+	if rows > 0 {
+		fmt.Fprintf(w, "%s\n", table.Bytes())
+	} else {
+		fmt.Fprintln(w, "No installed app started or used a service.")
+	}
+	if rest > 0 {
+		fmt.Fprintf(w, "%d more on-demand services started for system processes and stopped when idle.\n", rest)
+	}
+	if refused > 0 {
+		fmt.Fprintf(w, "%d slimmed services refused system processes, as if off (--json lists them).\n", refused)
+	}
+	if len(rep.Except) > 0 {
+		fmt.Fprintf(w, "\nTo keep the slimmed services that started on a plainly slim simulator: simslim on %s --except %s\n", rep.UDID, strings.Join(rep.Except, ","))
+	}
 }

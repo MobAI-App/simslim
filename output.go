@@ -40,6 +40,37 @@ type AutoResult struct {
 	Changed     bool   `json:"changed"`
 }
 
+// AutoReport is returned by `auto report`: what a simulator's on-demand services did, from its auto log.
+type AutoReport struct {
+	UDID        string        `json:"udid"`
+	IdleSeconds int           `json:"idleSeconds"`
+	Booted      bool          `json:"booted"`         // false: running is not known
+	From        string        `json:"from,omitempty"` // RFC 3339 time of the first entry reported
+	Services    []AutoService `json:"services"`
+	Except      []string      `json:"except"` // categories that keep every slimmed service that started, for `on --except`
+}
+
+// AutoService is one on-demand service in an AutoReport.
+type AutoService struct {
+	Label      string       `json:"label"`
+	Slimmed    bool         `json:"slimmed"`              // starts only for apps; false: starts for anyone and stops when idle
+	Categories []string     `json:"categories,omitempty"` // a slimmed service's categories
+	StartedFor []AutoClient `json:"startedFor,omitempty"` // what a slimmed service started for: an app, a service started for one, or a widget
+	UsedBy     []AutoClient `json:"usedBy,omitempty"`     // installed apps that sent it XPC requests
+	Refused    []AutoClient `json:"refused,omitempty"`    // other processes a slimmed service refused, or held until their app ran
+	Runs       int          `json:"runs"`                 // processes that started for an app, were used, or stopped idle
+	IdleExits  int          `json:"idleExits"`
+	LastUsed   string       `json:"lastUsed,omitempty"` // RFC 3339
+	Running    bool         `json:"running"`
+}
+
+// AutoClient is a process in an AutoService.
+type AutoClient struct {
+	Name string `json:"name"`           // an app's bundle path inside its container (MyApp.app), otherwise the executable
+	Path string `json:"path,omitempty"` // empty for a widget on the Home Screen
+	App  bool   `json:"app"`
+}
+
 // DroppedCategory lists the managed launchd labels a category has disabled on a
 // simulator, alongside the feature that stops working as a result.
 type DroppedCategory struct {
