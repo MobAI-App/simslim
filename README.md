@@ -412,7 +412,9 @@ What to expect:
 - `on` and `off` take on-demand services off first. `enable` and `disable`
   refuse a simulator that uses them, and `watch` leaves it alone.
 - `simslim clone` keeps on-demand services on the clone, with the source's
-  profile and idle time.
+  profile and idle time; if they do not come up on the clone, it is plainly
+  slim instead. A clone made with `xcrun simctl clone` (as Xcode's parallel
+  testing does) does not carry them: run `simslim auto` on it again.
 
 To see what an app actually needs, run it (or its tests) under `auto`, then ask:
 
@@ -651,7 +653,9 @@ deleting their installed apps or app data:
 simslim repair-clone <source-udid> <clone-udid>
 ```
 
-The repair preserves the clone's current SimSlim profile and boot state. The
+The repair preserves the clone's current SimSlim profile and boot state, except
+on-demand services: a repaired clone is plainly slim (run `simslim auto` on it
+again). The
 source is kept shutdown while copied paths are rebuilt; if direct links or open
 files into that source remain, the clone stays shutdown instead of being
 restarted. CoreSimulator does not expose clone lineage, so pass the exact source

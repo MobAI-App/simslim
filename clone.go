@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -263,25 +264,30 @@ func RepairClonedDevice(ctx context.Context, sourceUDID, cloneUDID string) (err 
 
 // restoreCloneProfile applies the captured profile to a clone. A clone of a `simslim auto` device keeps
 // auto: its disables are written for the clone, ensure leaves its jobs in place, and the boot is checked.
+// If auto does not come up the clone is plainly slim instead, as `simslim auto` falls back.
 func restoreCloneProfile(ctx context.Context, clone Device, desired map[string]bool) error {
 	st, auto, err := carryAutoToClone(clone)
 	if err != nil {
 		return fmt.Errorf("carry on-demand services to the clone: %w", err)
 	}
-	if auto {
-		desired = withAutoOpen(desired, st.Disabled)
-	}
-	logStart := launchdLogSize(clone.UDID)
-	if _, err := ensureDevice(ctx, clone.Set, clone.UDID, desired, nil, auto); err != nil {
+	if !auto {
+		_, err := ensure(ctx, clone.Set, clone.UDID, desired, nil)
 		return err
 	}
-	if !auto {
-		return nil
+	withAuto := withAutoOpen(maps.Clone(desired), st.Disabled)
+	logStart := launchdLogSize(clone.UDID)
+	if _, err := ensureDevice(ctx, clone.Set, clone.UDID, withAuto, nil, true); err != nil {
+		return err
 	}
 	if err := BootAndWait(ctx, clone.Set, clone.UDID); err != nil {
 		return err
 	}
-	return checkAuto(ctx, clone, st.Disabled, logStart)
+	if checkAuto(ctx, clone, st.Disabled, logStart) == nil {
+		return nil
+	}
+	// ensure takes auto off first, restoring what it disabled.
+	_, err = ensure(ctx, clone.Set, clone.UDID, desired, nil)
+	return err
 }
 
 func restoreCloneSourceState(ctx context.Context, set, udid string, shouldBeBooted bool) error {
