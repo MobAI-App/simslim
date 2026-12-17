@@ -154,8 +154,10 @@ pid_t wantedApp(char *path, size_t n) {
         for (const char *c = path; *c; c++) h = h * 33 + (unsigned char)*c;
         int k = 0;
         while (k < nseen && (seen[k].pid != pids[i] || seen[k].hash != h)) k++;
-        if (k == nseen && nseen < maxPids) seen[nseen].pid = pids[i], seen[nseen].hash = h, seen[nseen++].push = (char)usesProxied(path);
-        if (k < nseen && seen[k].push) return pids[i];
+        // A full cache still answers, uncached, for apps it has no room for.
+        int push = k < nseen ? seen[k].push : usesProxied(path);
+        if (k == nseen && nseen < maxPids) seen[nseen].pid = pids[i], seen[nseen].hash = h, seen[nseen++].push = (char)push;
+        if (push) return pids[i];
     }
     return widgets && placedWidget() ? -1 : 0;
 }
