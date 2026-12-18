@@ -39,8 +39,10 @@ const (
 	autoLibFile   = "libauto.dylib"
 )
 
-// autoKept are on-demand jobs auto leaves as they are: they wedge a simulator when they are missing.
+// autoKept are on-demand jobs auto leaves as they are: most wedge a simulator when they are missing, and
+// nsurlsessiond keeps a background transfer going for a suspended app, which sends it no requests.
 var autoKept = map[string]bool{
+	"com.apple.nsurlsessiond": true,
 	"com.apple.nanoregistryd": true, "com.apple.nanoregistrylaunchd": true, "com.apple.nanoprefsyncd.2": true,
 	"com.apple.nanobackupd": true, "com.apple.sleepd": true, "com.apple.appprotectiond": true,
 	"com.apple.ManagedSettingsAgent": true, "com.apple.managedconfiguration.profiled": true,
@@ -361,8 +363,9 @@ type autoPlan struct {
 }
 
 // planAuto picks the jobs to replace. A slimmed (desired-disabled) job with Mach services starts only
-// for apps. Any other job that launchd starts on demand gets the idle exit, unless it is in autoKept
-// or the runtime itself disabled it (stockDisabled).
+// for apps. Any other job that launchd starts on demand, and may stop when idle (EnablePressuredExit),
+// gets the idle exit, unless it is in autoKept or the runtime itself disabled it (stockDisabled).
+// launchd never stops a job without EnablePressuredExit, so neither does auto: plain slim leaves it up.
 func planAuto(jobs map[string]map[string]any, desired map[string]bool, stockDisabled func(string) bool) autoPlan {
 	var plan autoPlan
 	for _, label := range sortedJobLabels(jobs) {
@@ -374,7 +377,7 @@ func planAuto(jobs map[string]map[string]any, desired map[string]bool, stockDisa
 		switch {
 		case desired[label]:
 			plan.slimmed = append(plan.slimmed, autoJob{label: label, job: job})
-		case autoKept[label] || stockDisabled(label) || runsAlways(job):
+		case autoKept[label] || stockDisabled(label) || runsAlways(job) || job["EnablePressuredExit"] != true:
 		default:
 			plan.onDemand = append(plan.onDemand, autoJob{label: label, job: job, open: true})
 			plan.open = append(plan.open, label)
