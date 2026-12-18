@@ -389,10 +389,15 @@ What to expect:
   after that are fast until it stops again.
 - Only installed apps start slimmed services. Built-in apps and system
   processes are refused, as if the service were off: home-screen widgets alone
-  would otherwise start hundreds of MB of services at boot. The one exception
-  is the push service, which SpringBoard asks for on behalf of apps: it starts
+  would otherwise start hundreds of MB of services at boot. One exception is
+  the push service, which SpringBoard asks for on behalf of apps: it starts
   while an installed app that uses push notifications runs, and stops 30
   seconds after the last one quits.
+- Widgets work the same way: the widget service starts while an installed app
+  with a widget runs or one of its widgets is on the Home Screen, and stops 30
+  seconds after neither is true. Built-in widgets render while it runs. The
+  widget gallery lists an app's widgets while the app runs, in the background
+  is enough; Lock Screen widgets work only while their app runs.
 - Services the runtime keeps running, and the few that wedge a simulator when
   they are missing, are left as they are. So are the services the runtime never
   stops when idle (no `EnablePressuredExit`), such as VoiceOver, the keyboard,
@@ -409,7 +414,7 @@ What to expect:
 How it works: for each slimmed service, and each other service launchd starts on
 demand, `auto` writes a replacement job into the simulator's own
 `data/Library/LaunchDaemons`. The replacement runs the real daemon with a small
-library loaded (`autolib/libauto.c`). For a slimmed service the library holds
+library loaded (`autolib/`). For a slimmed service the library holds
 the service's Mach ports, reads who sent each message, and lets the daemon start
 only for an installed app (or for a service started for one, in the same
 category). The library also watches the daemon's XPC connections and ends the

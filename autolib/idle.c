@@ -1,0 +1,93 @@
+// idle.c: ends a started daemon once no app has used it for SIMSLIM_AUTO_IDLE seconds.
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include <xpc/xpc.h>
+#include "auto.h"
+
+// The iOS SDK marks this unavailable; the simulator's libxpc exports it.
+extern pid_t peer_pid(xpc_connection_t) __asm("_xpc_connection_get_pid");
+
+enum { startupLimit = 120, restAfter = 120 };
+
+static _Atomic int appConns, serving;
+static int restReplies, lastReplies = -1;
+static long repliesSince;
+
+// A daemon started by another one lives as long as that one does.
+static int parentAlive(void) {
+    char path[4096] = "";
+    return parentPid > 0 && proc_pidpath(parentPid, path, sizeof path) > 0 && !strcmp(path, parentPath);
+}
+
+// Wraps every XPC connection the daemon serves: a request from an app (anyone, for an open job) is use,
+// and so is an app's open connection, so a slow reply is never cut off.
+static void auto_set_event_handler(xpc_connection_t c, xpc_handler_t h) {
+    if (!handedOver) {
+        xpc_connection_set_event_handler(c, h);
+        return;
+    }
+    serving = 1;
+    __block int appConn = isAppPid(peer_pid(c));
+    if (appConn) appConns++;
+    xpc_connection_set_event_handler(c, ^(xpc_object_t e) {
+        if (xpc_get_type(e) == XPC_TYPE_DICTIONARY) {
+            pid_t p = peer_pid(c);
+            if (open_ || isAppPid(p)) lastUse = time(0);
+            if (p == starterPid) starterServed = 1;
+        }
+        if (e == XPC_ERROR_CONNECTION_INVALID && appConn) appConn = 0, appConns--, lastUse = time(0);
+        h(e);
+    });
+}
+
+__attribute__((used)) static struct { const void *replacement, *original; } interposers[]
+    __attribute__((section("__DATA,__interpose"))) = {{(const void *)auto_set_event_handler, (const void *)xpc_connection_set_event_handler}};
+
+// awaited: the app that started the daemon is still waiting for it to read its request, for up to startupLimit.
+static int awaited(void) {
+    char path[4096] = "";
+    return starterPid > 0 && !starterServed && time(0) - handedAt < startupLimit &&
+        proc_pidpath(starterPid, path, sizeof path) > 0 && !strcmp(path, starterPath);
+}
+
+// busy: the daemon is still starting (it has set no XPC handler yet) or owes replies; a count of owed
+// replies that holds for restAfter seconds is the daemon at rest, not a request.
+static int busy(void) {
+    if (!serving && time(0) - handedAt < startupLimit) return 1;
+    mach_port_name_array_t names;
+    mach_port_type_array_t types;
+    mach_msg_type_number_t nn, nt;
+    int replies = 0;
+    if (mach_port_names(mach_task_self(), &names, &nn, &types, &nt) != KERN_SUCCESS) return 0;
+    for (mach_msg_type_number_t i = 0; i < nt; i++)
+        if (types[i] & MACH_PORT_TYPE_SEND_ONCE) replies++;
+    vm_deallocate(mach_task_self(), (vm_address_t)names, nn * sizeof *names);
+    vm_deallocate(mach_task_self(), (vm_address_t)types, nt * sizeof *types);
+    long now = time(0);
+    if (replies != lastReplies) lastReplies = replies, repliesSince = now;
+    if (replies < restReplies || now - repliesSince >= restAfter) restReplies = replies;
+    return replies > restReplies;
+}
+
+void *idleWatch(void *arg) {
+    int step = idleLimit < 2 ? idleLimit : 2;
+    for (;;) {
+        sleep(step);
+        if (appConns > 0 || parentAlive() || awaited() || busy()) lastUse = time(0);
+        if (time(0) - lastUse >= idleLimit) {
+            // A proxied daemon stays up while what its proxy asks for is still there: an app that uses it, or a placed widget.
+            pid_t p = *proxies ? wantedApp(parentPath, sizeof parentPath) : 0;
+            if (p != 0) {
+                if (p > 0 && p != parentPid) logf_("kept for %s%s", parentPath, "");
+                parentPid = p > 0 ? p : 0, lastUse = time(0);
+                continue;
+            }
+            logf_("idle for %s s, exiting%s", getenv("SIMSLIM_AUTO_IDLE"), "");
+            _exit(0);
+        }
+    }
+    return NULL;
+}

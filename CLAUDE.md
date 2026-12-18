@@ -148,20 +148,27 @@ pipe a killed xcrun's simctl child would otherwise hold open forever.
 **Services on demand.** `auto.go`'s `EnableAuto` (`simslim auto`, iOS 18.5+ only) slims a
 simulator and keeps its services available. It writes a replacement job into the device's
 `data/Library/LaunchDaemons` (`dev.simslim.auto.<label>`) for every runtime job with Mach services
-that is slimmed or that launchd starts on demand, and loads `autolib/libauto.c` into it with
-`DYLD_INSERT_LIBRARIES`. The C source is embedded with `go:embed`, compiled with the iOS simulator SDK
-on first use and cached under `~/Library/Caches/simslim/auto/`. A slimmed daemon's job holds its Mach
+that is slimmed or that launchd starts on demand, and loads the library in `autolib/` into it with
+`DYLD_INSERT_LIBRARIES`: `gate.c` is the gate, `idle.c` the idle exit, `proxy.c` the proxy checks, and
+`auto.h` what they share. The folder is embedded with `go:embed`, compiled with the iOS simulator SDK
+into one dylib on first use and cached under `~/Library/Caches/simslim/auto/`. A replacement job that would be
+`Adaptive` (or has no `POSIXSpawnType`) is `Interactive`: the gate hands the request's port back to launchd, which
+drops the boost an Adaptive daemon starts with, and healthd then loaded its plugins throttled (30-80 s, not 1 s). A slimmed daemon's job holds its Mach
 services and starts the daemon only when an installed app (or a daemon started for one, sharing a
 category) asks; anyone else is refused, as if it were disabled. The exception is a proxy in
 `autoProxies` (SpringBoard for apsd, which registers apps for push): a refusal sends its client into a
 growing reconnect backoff that drops the app's request, so its message is parked (taken off the port and held, so the senders behind it are still refused)
 until an installed app with `aps-environment` runs; at hand-over the held request fails once, and the proxy
 reconnects 0.1 s later to the daemon now serving. apsd then
-starts with that app as its parent and lives as long as it, plus `--idle`. An open job (every other on-demand job with `EnablePressuredExit`)
+starts with that app as its parent and lives as long as it, plus `--idle`. chronod's proxies (SpringBoard,
+the widget renderer) are refused instead, as they ask again every few seconds, until an installed app with a
+WidgetKit extension runs or has a widget in SpringBoard's `IconState.plist`; the same test keeps chronod up,
+so start and idle exit never loop. The library links CoreFoundation to read those plists. An open job (every other on-demand job with `EnablePressuredExit`)
 starts for anyone. Either way the daemon exits after `--idle` (30s) with no app request and no open
 app connection, which the library sees by interposing `xpc_connection_set_event_handler`; it also
 never exits before the daemon has set its first XPC handler (a slow start under DYLD_INSERT, capped at
-2 minutes) or while it holds more send-once (reply) rights than at rest. Never take rights to the
+2 minutes), before it has read the request of the app that started it while that app runs (healthd loads its
+plugins for 10-60 s first; also capped at 2 minutes), or while it holds more send-once (reply) rights than at rest. Never take rights to the
 daemon's service ports: they merge with the receive right it checks in, and its services stop replying. **This is
 the one exception to "only managed labels are mutated"**: auto disables the unmanaged on-demand jobs
 it replaces, listed in `data/Library/simslim/auto.json` before boot, so `auto off`, `on`, `off`

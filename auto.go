@@ -5,7 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	_ "embed"
+	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
@@ -27,8 +27,42 @@ import (
 // replaced by one that loads libauto and starts the daemon only when an installed app asks, and every
 // other on-demand job by one that only adds the idle exit.
 
-//go:embed autolib/libauto.c
-var autoLibSource []byte
+//go:embed autolib
+var autoLibFiles embed.FS
+
+// autoLibSource is every file of the library in name order: the cache key of a build, and what tests read.
+var autoLibSource = func() []byte {
+	var all []byte
+	entries, _ := autoLibFiles.ReadDir("autolib")
+	for _, e := range entries {
+		b, _ := autoLibFiles.ReadFile("autolib/" + e.Name())
+		all = append(append(all, e.Name()+"\n"...), b...)
+	}
+	return all
+}()
+
+// writeAutoLib writes the library's files to dir and returns its C sources.
+func writeAutoLib(dir string) ([]string, error) {
+	entries, err := autoLibFiles.ReadDir("autolib")
+	if err != nil {
+		return nil, err
+	}
+	var srcs []string
+	for _, e := range entries {
+		b, err := autoLibFiles.ReadFile("autolib/" + e.Name())
+		if err != nil {
+			return nil, err
+		}
+		path := filepath.Join(dir, e.Name())
+		if err := os.WriteFile(path, b, 0o644); err != nil {
+			return nil, err
+		}
+		if strings.HasSuffix(path, ".c") {
+			srcs = append(srcs, path)
+		}
+	}
+	return srcs, nil
+}
 
 // DefaultAutoIdle is how long a daemon stays up after an app last used it.
 const DefaultAutoIdle = 30 * time.Second
@@ -51,8 +85,15 @@ var autoKept = map[string]bool{
 }
 
 // autoProxies names the system processes that ask a slimmed daemon on an app's behalf: SpringBoard registers
-// apps for push with apsd. Their request waits until such an app runs, and apsd then lives as long as it.
-var autoProxies = map[string][]string{"com.apple.apsd": {"/SpringBoard.app/SpringBoard"}}
+// apps for push with apsd, and SpringBoard and the widget renderer ask chronod for widgets. The daemon starts
+// while an installed app that uses it runs or, for chronod, while one of its widgets is on the Home Screen.
+var autoProxies = map[string][]string{
+	"com.apple.apsd":    {"/SpringBoard.app/SpringBoard"},
+	"com.apple.chronod": {"/SpringBoard.app/SpringBoard", "/WidgetRenderer_Default.app/WidgetRenderer_Default"},
+}
+
+// autoWidgetProxied are the daemons whose proxies ask for widgets rather than push.
+var autoWidgetProxied = map[string]bool{"com.apple.chronod": true}
 
 // autoLaunchTriggers start a job without a request, so a slimmed daemon's replacement drops them.
 var autoLaunchTriggers = []string{"LaunchEvents", "RunAtLoad", "KeepAlive", "StartInterval", "StartCalendarInterval", "WatchPaths", "QueueDirectories", "Sockets"}
@@ -433,9 +474,17 @@ func (e autoEnv) job(j autoJob) map[string]any {
 		env["SIMSLIM_AUTO_OPEN"] = "1"
 	} else if p := autoProxies[j.label]; len(p) > 0 {
 		env["SIMSLIM_AUTO_PROXIES"] = strings.Join(p, ",")
+		if autoWidgetProxied[j.label] {
+			env["SIMSLIM_AUTO_PROXY_WIDGETS"] = "1"
+		}
 	}
 	out["EnvironmentVariables"] = env
 	out["Label"] = autoJobPrefix + j.label
+	// An Adaptive daemon runs throttled unless a pending request boosts it, and the gate hands the request's
+	// port back to launchd, which drops the boost: healthd then loaded its plugins in 30-80 s instead of 1 s.
+	if t, _ := out["POSIXSpawnType"].(string); t == "" || t == "Adaptive" {
+		out["POSIXSpawnType"] = "Interactive"
+	}
 	return out
 }
 
@@ -577,20 +626,21 @@ func buildAutoLib(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(tmp)
-	src := filepath.Join(tmp, "libauto.c")
-	if err := os.WriteFile(src, autoLibSource, 0o644); err != nil {
+	srcs, err := writeAutoLib(tmp)
+	if err != nil {
 		return "", err
 	}
 	out := filepath.Join(tmp, autoLibFile)
-	if err := compileAutoLib(ctx, src, out, arch); err != nil {
+	if err := compileAutoLib(ctx, srcs, out, arch); err != nil {
 		return "", err
 	}
 	return lib, os.Rename(out, lib)
 }
 
-var compileAutoLib = func(ctx context.Context, src, out, arch string) error {
-	cc := exec.CommandContext(ctx, "xcrun", "-sdk", "iphonesimulator", "clang", "-arch", arch,
-		"-mios-simulator-version-min=18.0", "-O2", "-fblocks", "-dynamiclib", src, "-o", out)
+var compileAutoLib = func(ctx context.Context, srcs []string, out, arch string) error {
+	args := []string{"-sdk", "iphonesimulator", "clang", "-arch", arch, "-mios-simulator-version-min=18.0", "-O2", "-fblocks",
+		"-fvisibility=hidden", "-dynamiclib", "-framework", "CoreFoundation"}
+	cc := exec.CommandContext(ctx, "xcrun", append(append(args, srcs...), "-o", out)...)
 	if b, err := cc.CombinedOutput(); err != nil {
 		return fmt.Errorf("compile the on-demand library (needs Xcode's iOS simulator SDK): %v: %s", err, strings.TrimSpace(string(b)))
 	}

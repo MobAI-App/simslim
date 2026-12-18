@@ -1,6 +1,7 @@
 package simslim
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -76,6 +77,16 @@ func TestAutoJobReplacesTheRuntimeJob(t *testing.T) {
 	if base["Label"] != "x" || base["RunAtLoad"] != true {
 		t.Error("the runtime's job was modified")
 	}
+	// The gate drops an Adaptive daemon's boost, so it would start throttled; Background stays as it is.
+	for in, want := range map[string]string{"": "Interactive", "Adaptive": "Interactive", "Interactive": "Interactive", "Background": "Background"} {
+		b := job("x", map[string]any{})
+		if in != "" {
+			b["POSIXSpawnType"] = in
+		}
+		if got := env.job(autoJob{label: "x", job: b})["POSIXSpawnType"]; got != want {
+			t.Errorf("POSIXSpawnType %q became %v, want %s", in, got, want)
+		}
+	}
 
 	if _, ok := got["SIMSLIM_AUTO_PROXIES"]; ok {
 		t.Error("a daemon without proxies must not get SIMSLIM_AUTO_PROXIES")
@@ -83,6 +94,13 @@ func TestAutoJobReplacesTheRuntimeJob(t *testing.T) {
 	aps := env.job(autoJob{label: "com.apple.apsd", job: base})["EnvironmentVariables"].(map[string]any)
 	if aps["SIMSLIM_AUTO_PROXIES"] != "/SpringBoard.app/SpringBoard" {
 		t.Errorf("apsd proxies = %v, want SpringBoard, which registers an app for push", aps["SIMSLIM_AUTO_PROXIES"])
+	}
+	if _, ok := aps["SIMSLIM_AUTO_PROXY_WIDGETS"]; ok {
+		t.Error("apsd's proxy asks for push, not widgets")
+	}
+	chrono := env.job(autoJob{label: "com.apple.chronod", job: base})["EnvironmentVariables"].(map[string]any)
+	if chrono["SIMSLIM_AUTO_PROXY_WIDGETS"] != "1" || !strings.Contains(chrono["SIMSLIM_AUTO_PROXIES"].(string), "WidgetRenderer_Default") {
+		t.Errorf("chronod env = %v, want the widget renderer as a proxy asking for widgets", chrono)
 	}
 
 	open := env.job(autoJob{label: "x", job: base, open: true})
@@ -219,11 +237,18 @@ func TestBuildAutoLibCompilesOncePerSource(t *testing.T) {
 	orig := compileAutoLib
 	t.Cleanup(func() { compileAutoLib = orig })
 	calls := 0
-	compileAutoLib = func(_ context.Context, src, out, _ string) error {
+	compileAutoLib = func(_ context.Context, srcs []string, out, _ string) error {
 		calls++
-		b, err := os.ReadFile(src)
-		if err != nil || string(b) != string(autoLibSource) {
-			t.Errorf("compiled %q, not the embedded source", src)
+		var names []string
+		for _, src := range srcs {
+			b, err := os.ReadFile(src)
+			if err != nil || !bytes.Contains(autoLibSource, b) {
+				t.Errorf("compiled %q, not an embedded source", src)
+			}
+			names = append(names, filepath.Base(src))
+		}
+		if strings.Join(names, ",") != "gate.c,idle.c,proxy.c" {
+			t.Errorf("compiled %v, want every C file of autolib", names)
 		}
 		return os.WriteFile(out, []byte("lib"), 0o644)
 	}
@@ -245,11 +270,11 @@ func TestAutoLibCompilesForTheSimulator(t *testing.T) {
 		t.Skip("no iOS simulator SDK")
 	}
 	dir := t.TempDir()
-	src := filepath.Join(dir, "libauto.c")
-	if err := os.WriteFile(src, autoLibSource, 0o644); err != nil {
+	srcs, err := writeAutoLib(dir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := compileAutoLib(context.Background(), src, filepath.Join(dir, "libauto.dylib"), "arm64"); err != nil {
+	if err := compileAutoLib(context.Background(), srcs, filepath.Join(dir, "libauto.dylib"), "arm64"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -277,13 +302,13 @@ func TestAutoKeptAreNeverManaged(t *testing.T) {
 
 func TestAutoLibSourceUsesTheEnvironmentAutoWrites(t *testing.T) {
 	env := autoEnv{}.job(autoJob{label: "x", job: job("x", nil), open: true})["EnvironmentVariables"].(map[string]any)
-	aps := (autoEnv{}).job(autoJob{label: "com.apple.apsd", job: job("com.apple.apsd", nil)})["EnvironmentVariables"].(map[string]any)
+	aps := (autoEnv{}).job(autoJob{label: "com.apple.chronod", job: job("com.apple.chronod", nil)})["EnvironmentVariables"].(map[string]any)
 	for k, v := range aps {
 		env[k] = v
 	}
 	for k := range env {
 		if strings.HasPrefix(k, "SIMSLIM_AUTO_") && !strings.Contains(string(autoLibSource), `"`+k+`"`) {
-			t.Errorf("auto writes %s, but libauto.c never reads it", k)
+			t.Errorf("auto writes %s, but libauto never reads it", k)
 		}
 	}
 }
