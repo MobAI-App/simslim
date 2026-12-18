@@ -45,8 +45,8 @@ var Features = []Feature{
 	{ID: "homekit", Name: "HomeKit", Labels: []string{"com.apple.homed"}},
 	{ID: "imessage", Name: "iMessage & FaceTime", Labels: []string{"com.apple.identityservicesd"}},
 	// The stock Maps widget needs navd: without it the widget extension
-	// spins on its XPC connection and floods the unified log.
-	{ID: "widgets", Name: "Widgets & Live Activities", Labels: []string{"com.apple.chronod", "com.apple.liveactivitiesd", "com.apple.navd"}},
+	// spins on its XPC connection and floods the unified log. Widget buttons need linkd.
+	{ID: "widgets", Name: "Widgets & Live Activities", Labels: []string{"com.apple.chronod", "com.apple.liveactivitiesd", "com.apple.navd", "com.apple.linkd"}},
 	{ID: "wallet", Name: "Wallet & passes", Labels: []string{"com.apple.passd"}},
 	{ID: "maps", Name: "Maps background services", Labels: []string{"com.apple.Maps.mapssyncd"}},
 	{ID: "weather", Name: "Weather", Labels: []string{"com.apple.weatherd"}},

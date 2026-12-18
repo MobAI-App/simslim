@@ -226,6 +226,17 @@ func TestWidgetsKeepNavdForMapsWidget(t *testing.T) {
 	}
 }
 
+func TestWidgetsKeepLinkdForWidgetButtons(t *testing.T) {
+	const label = "com.apple.linkd"
+	widgets := Profile{ExceptCategories: map[string]bool{"widgets": true}, Keep: map[string]bool{}}
+	if widgets.Desired()[label] {
+		t.Error("--except widgets must keep linkd enabled: a widget button's App Intent fails without it")
+	}
+	if !(Profile{}).Desired()[label] {
+		t.Error("linkd should remain slimmable when widgets are disabled")
+	}
+}
+
 func TestCategoriesHaveUserImpactMetadata(t *testing.T) {
 	for _, c := range Categories {
 		if c.Downside == "" {
