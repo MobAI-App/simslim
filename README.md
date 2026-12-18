@@ -118,6 +118,7 @@ simslim on <udid> --no-reboot   # slim the current boot session, no reboot
 simslim off <udid>       # put it back to stock
 simslim auto <udid>      # slim it, with services starting when an app needs them (iOS)
 simslim auto off <udid>  # back to a plain slim simulator
+simslim auto report <udid>   # which services apps started or used
 simslim enable <udid> icloud,photos   # turn services back on now, no reboot
 simslim disable <udid> icloud         # turn them off again now
 simslim status <udid>    # managed launchd-label state (not a process count)
@@ -363,6 +364,7 @@ for 30 seconds (`--idle`). Memory goes back down when the app is done.
 simslim auto <udid>               # slim, services on demand; reboots the simulator
 simslim auto <udid> --idle 2m     # keep a service up for 2 minutes after its last use
 simslim status <udid>             # reports "services start on demand"
+simslim auto report <udid>        # which services apps started or used, and when
 simslim auto off <udid>           # back to a plain slim simulator
 ```
 
@@ -410,6 +412,42 @@ What to expect:
 - `on` and `off` take on-demand services off first. `enable` and `disable`
   refuse a simulator that uses them, and `watch` leaves it alone. A clone of it
   comes out plainly slim.
+
+To see what an app actually needs, run it (or its tests) under `auto`, then ask:
+
+```sh
+simslim auto report <udid> --since 10m
+```
+
+```
+On-demand services since Dec 17 09:39:37:
+SERVICE                              FOR                    RUNS  LAST USED  NOW
+com.apple.chronod (slimmed)          ServiceProbe.app       1     09:41:35   running
+com.apple.passd (slimmed)            ServiceProbe.app       3     09:40:58   stopped
+com.apple.akd (slimmed)              ServiceProbe.app       4     09:41:15   stopped
+com.apple.financed (slimmed)         passd                  1     09:40:53   stopped
+com.apple.geod                       ServiceProbe.app       2     09:41:36   stopped
+...
+
+22 more on-demand services started for system processes and stopped when idle.
+57 slimmed services refused system processes, as if off (--json lists them).
+
+To keep the slimmed services that started on a plainly slim simulator: simslim on <udid> --except widgets,icloud,store,...
+```
+
+It lists each service an installed app started or sent requests to (or that a
+service started for one, like `financed` for `passd`), how many times it ran,
+when it was last used and whether it runs now. The last line names categories
+that keep every slimmed service that started, for plain `on` (add any you
+excepted for `auto`). `--json` gives the same per service with full paths, and
+the system processes each slimmed service refused, which are the same ones plain
+slimming leaves without the service. It reads `data/Library/simslim/auto.log`,
+which starts over past 1 MB; an app's requests are logged once per service run.
+
+Core Location (region monitoring, significant changes, background updates) runs
+in `locationd`, which the runtime keeps running, so auto never stops it: on iOS
+26.3 a region entered after the app sat in the background past several idle
+exits, or after it was terminated, relaunches the app as on a stock simulator.
 
 How it works: for each slimmed service, and each other service launchd starts on
 demand, `auto` writes a replacement job into the simulator's own

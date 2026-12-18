@@ -1,4 +1,5 @@
 // idle.c: ends a started daemon once no app has used it for SIMSLIM_AUTO_IDLE seconds.
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,11 +11,26 @@
 // The iOS SDK marks this unavailable; the simulator's libxpc exports it.
 extern pid_t peer_pid(xpc_connection_t) __asm("_xpc_connection_get_pid");
 
-enum { startupLimit = 120, restAfter = 120 };
+enum { startupLimit = 120, restAfter = 120, maxUsers = 64 };
 
 static _Atomic int appConns, serving;
 static int restReplies, lastReplies = -1;
 static long repliesSince;
+static pid_t users[maxUsers];
+static int nusers;
+static pthread_mutex_t usersLock = PTHREAD_MUTEX_INITIALIZER;
+
+// noteUse logs the first request each app sends, so `simslim auto report` can tell which apps used the daemon.
+// The last maxUsers apps are remembered, so a busy daemon logs each app once, not every request.
+static void noteUse(pid_t pid) {
+    int seen = 0;
+    pthread_mutex_lock(&usersLock);
+    for (int i = 0; i < (nusers < maxUsers ? nusers : maxUsers); i++) seen |= users[i] == pid;
+    if (!seen) users[nusers++ % maxUsers] = pid;
+    pthread_mutex_unlock(&usersLock);
+    char path[4096] = "";
+    if (!seen && proc_pidpath(pid, path, sizeof path) > 0) logf_("used by %s%s", path, "");
+}
 
 // A daemon started by another one lives as long as that one does.
 static int parentAlive(void) {
@@ -35,7 +51,9 @@ static void auto_set_event_handler(xpc_connection_t c, xpc_handler_t h) {
     xpc_connection_set_event_handler(c, ^(xpc_object_t e) {
         if (xpc_get_type(e) == XPC_TYPE_DICTIONARY) {
             pid_t p = peer_pid(c);
-            if (open_ || isAppPid(p)) lastUse = time(0);
+            int app = isAppPid(p);
+            if (open_ || app) lastUse = time(0);
+            if (app) noteUse(p);
             if (p == starterPid) starterServed = 1;
         }
         if (e == XPC_ERROR_CONNECTION_INVALID && appConn) appConn = 0, appConns--, lastUse = time(0);

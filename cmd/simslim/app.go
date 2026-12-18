@@ -75,6 +75,10 @@ func newApp() *cli.Command {
 			preserveBootStateFlag("return an initially shutdown simulator to shutdown after reconfiguration"),
 		}, Action: cmdAuto, Commands: []*cli.Command{
 			{Name: "off", Flags: []cli.Flag{jsonFlag()}, Action: cmdAutoOff},
+			{Name: "report", Flags: []cli.Flag{
+				jsonFlag(),
+				&cli.DurationFlag{Name: "since", Usage: "only what happened in this last stretch of time, e.g. 10m for a test run (default: the whole log)"},
+			}, Action: cmdAutoReport},
 		}},
 		{Name: "enable", Flags: []cli.Flag{
 			jsonFlag(),

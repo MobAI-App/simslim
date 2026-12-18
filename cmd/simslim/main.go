@@ -1119,6 +1119,9 @@ COMMANDS
                        Return an initially shutdown simulator to shutdown
   auto off <udid>      Stop starting services on demand; the simulator stays
                        plainly slim (` + "`off`" + ` restores it to stock)
+  auto report <udid>   Show which on-demand services apps started or used,
+                       when each was last used, and whom slimmed ones refused
+      --since dur      Only this last stretch of time, e.g. 10m for a test run
   enable <udid> <ids>  Re-enable categories or individual daemons on a booted
                        simulator now, without a reboot. IDs are category IDs
                        or launchd labels, comma- or space-separated. Like

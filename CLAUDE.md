@@ -182,6 +182,10 @@ are never replaced. `readJobs` skips a label with more than one plist (launchd p
 jobs launchd refused, and waits for the library's `ready` file; if any fails the device falls back
 to plain slim. `enable`/`disable` refuse an auto
 device and `watch` skips it.
+The library logs to `data/Library/simslim/auto.log` (`<unix time> [<pid>] <job label> <message>`, started
+over past 1 MiB): `started for`, `parked`, `refused`, `kept for`, `idle for … exiting`, and `used by` for
+the first XPC request each app sends a daemon run. `auto_report.go`'s `ReportAuto` (`auto report`) parses
+those lines, so keep their wording; its `AutoReport` JSON is a contract like the others.
 
 **simctl wrapper.** `simctl.go` is the only place that shells out to
 `xcrun simctl` (list/boot/shutdown/clone/erase/delete/spawn). `measure.go` sums
