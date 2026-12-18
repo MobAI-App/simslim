@@ -431,3 +431,28 @@ func TestVerifyCloneIndependenceWalksPastNonDirectoryTmp(t *testing.T) {
 		t.Fatalf("verifyCloneIndependence() error = %v, want the link after data/tmp rejected", err)
 	}
 }
+
+func TestCloneRebasesAutoJobPathsToTheClone(t *testing.T) {
+	paths := newTestCloneFilesystem(t)
+	source := Device{UDID: paths.sourceUDID, DataPath: paths.sourceDataDirectory}
+	env := autoEnv{lib: filepath.Join(autoDir(source), autoLibFile), dir: autoDir(source), idle: 30}
+	job := env.job(autoJob{label: "com.apple.apsd", job: map[string]any{"MachServices": map[string]any{"com.apple.apsd": true}}})
+	path := filepath.Join(paths.cloneDataDirectory, "Library", "LaunchDaemons", autoJobPrefix+"com.apple.apsd.plist")
+	writeCloneTestFile(t, path, string(encodePlist(job)))
+	if err := rebaseClonePropertyLists(paths); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clone := Device{UDID: paths.cloneUDID, DataPath: paths.cloneDataDirectory}
+	for _, want := range []string{filepath.Join(autoDir(clone), autoLibFile), autoDir(clone)} {
+		if !strings.Contains(string(b), "<string>"+want+"</string>") {
+			t.Errorf("rebased job does not name %s", want)
+		}
+	}
+	if strings.Contains(string(b), paths.sourceUDID) {
+		t.Error("rebased job still names the source")
+	}
+}

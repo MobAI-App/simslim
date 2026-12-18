@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -326,5 +328,114 @@ func TestAutoDesiredKeepsManagedOpenJobsDisabled(t *testing.T) {
 		if !got[l] {
 			t.Errorf("profile label %s missing", l)
 		}
+	}
+}
+
+// autoCloneFixture writes a complete auto setup for open.one and open.two to a temp clone.
+func TestWithoutAutoOpenKeepsTheProfilesEnabledJobs(t *testing.T) {
+	d, _ := autoCloneFixture(t, "SRC")
+	// Read back from a booted auto device, open.one looks slimmed: auto disabled it for its replacement.
+	got := withoutAutoOpen(map[string]bool{"open.one": true, "slim.x": true}, d)
+	if want := map[string]bool{"slim.x": true}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	plain := Device{UDID: "P", DataPath: t.TempDir()}
+	if got := withoutAutoOpen(map[string]bool{"open.one": true}, plain); !got["open.one"] {
+		t.Errorf("a device without auto lost a slimmed label: %v", got)
+	}
+}
+
+func autoCloneFixture(t *testing.T, udid string) (Device, autoState) {
+	t.Helper()
+	clone := Device{UDID: udid, DataPath: t.TempDir()}
+	for _, dir := range []string{filepath.Join(autoDir(clone), "started"), autoJobsDir(clone)} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := []string{
+		filepath.Join(autoDir(clone), "started", "123"), filepath.Join(autoDir(clone), "ready"),
+		filepath.Join(autoDir(clone), "auto.log"), filepath.Join(autoDir(clone), autoLibFile),
+		filepath.Join(autoDir(clone), autoStateFile+".tmp"),
+		filepath.Join(autoJobsDir(clone), autoJobPrefix+"open.one.plist"),
+		filepath.Join(autoJobsDir(clone), autoJobPrefix+"open.two.plist"),
+	}
+	for _, f := range files {
+		if err := os.WriteFile(f, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := autoState{IdleSeconds: 30, Jobs: []string{autoJobPrefix + "open.one", autoJobPrefix + "open.two"}, Disabled: []string{"open.one", "open.two"}}
+	if err := writeAutoState(clone, st); err != nil {
+		t.Fatal(err)
+	}
+	return clone, st
+}
+
+func TestCarryAutoToCloneRewritesItsDisablesForTheClone(t *testing.T) {
+	useTempStoreRoot(t)
+	clone, st := autoCloneFixture(t, "CLONE-1")
+	got, auto, err := carryAutoToClone(clone)
+	if err != nil || !auto || !reflect.DeepEqual(got, st) {
+		t.Fatalf("carryAutoToClone = %v, %v, %v; want the source's state", got, auto, err)
+	}
+	entries, err := readStoreEntries(clone.UDID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]bool{"open.one": true, "open.two": true}; !reflect.DeepEqual(entries, want) {
+		t.Errorf("clone store = %v, want %v", entries, want)
+	}
+	for _, f := range []string{"started", "ready", "auto.log", autoStateFile + ".tmp"} {
+		if _, err := os.Stat(filepath.Join(autoDir(clone), f)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s from the source's boots is still in the clone", f)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(autoDir(clone), autoLibFile)); err != nil || !AutoEnabled(clone) {
+		t.Errorf("the clone lost auto: library %v, enabled %v", err, AutoEnabled(clone))
+	}
+
+	plain := Device{UDID: "CLONE-2", DataPath: t.TempDir()}
+	if _, auto, err := carryAutoToClone(plain); err != nil || auto {
+		t.Errorf("carryAutoToClone on a plain clone = %v, %v; want nothing to carry", auto, err)
+	}
+	if _, err := os.Stat(disabledStorePath(plain.UDID)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a plain clone's store was written: %v", err)
+	}
+}
+
+func TestCarryAutoToCloneRemovesIncompleteAuto(t *testing.T) {
+	useTempStoreRoot(t)
+	breakers := map[string]func(Device){
+		"missing job":     func(d Device) { os.Remove(filepath.Join(autoJobsDir(d), autoJobPrefix+"open.two.plist")) },
+		"missing library": func(d Device) { os.Remove(filepath.Join(autoDir(d), autoLibFile)) },
+		"corrupt state":   func(d Device) { os.WriteFile(filepath.Join(autoDir(d), autoStateFile), []byte("{"), 0o644) },
+		"kept job disabled": func(d Device) {
+			writeAutoState(d, autoState{Jobs: []string{autoJobPrefix + "com.apple.sleepd"}, Disabled: []string{"com.apple.sleepd"}})
+		},
+	}
+	for name, breakIt := range breakers {
+		t.Run(name, func(t *testing.T) {
+			clone, _ := autoCloneFixture(t, "CLONE-"+strings.ReplaceAll(name, " ", "-"))
+			breakIt(clone)
+			if _, auto, err := carryAutoToClone(clone); err != nil || auto {
+				t.Fatalf("carryAutoToClone = %v, %v; want a plain clone", auto, err)
+			}
+			if _, err := os.Stat(autoDir(clone)); !errors.Is(err, fs.ErrNotExist) {
+				t.Error("auto's files are still in the clone")
+			}
+			if jobs, _ := filepath.Glob(filepath.Join(autoJobsDir(clone), autoJobPrefix+"*")); len(jobs) > 0 {
+				t.Errorf("auto's jobs are still in the clone: %v", jobs)
+			}
+			entries, err := readStoreEntries(clone.UDID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for l, disabled := range entries {
+				if disabled {
+					t.Errorf("the clone's store disables %s with no replacement", l)
+				}
+			}
+		})
 	}
 }

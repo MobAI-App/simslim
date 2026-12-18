@@ -222,7 +222,10 @@ func EnableAuto(ctx context.Context, set, udid string, p Profile, idle time.Dura
 // autoDesired is the profile's disabled labels plus the managed ones auto replaced with an open job:
 // ensure re-enables any managed label it is not told to keep disabled.
 func autoDesired(p Profile, open []string) map[string]bool {
-	desired := p.Desired()
+	return withAutoOpen(p.Desired(), open)
+}
+
+func withAutoOpen(desired map[string]bool, open []string) map[string]bool {
 	managed := managedSet()
 	for _, l := range open {
 		if managed[l] {
@@ -230,6 +233,59 @@ func autoDesired(p Profile, open []string) map[string]bool {
 		}
 	}
 	return desired
+}
+
+// carryAutoToClone keeps `simslim auto` on a shut-down clone, whose job plists already name the clone.
+// launchd's overrides are kept per UDID outside the device, so auto's own disables are written again,
+// and what the source's boots left (started daemons, the ready file, the log) is cleared. Auto state
+// that is unreadable or incomplete is removed instead, leaving a plainly slim clone.
+func carryAutoToClone(d Device) (autoState, bool, error) {
+	dir := autoDir(d)
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		return autoState{}, false, nil
+	}
+	st, err := readAutoState(d)
+	if err != nil || !completeAuto(d, st) {
+		return autoState{}, false, clearAuto(d, st)
+	}
+	if err := os.RemoveAll(filepath.Join(dir, "started")); err != nil {
+		return st, false, err
+	}
+	for _, f := range []string{"ready", "auto.log", autoStateFile + ".tmp", autoLibFile + ".tmp"} {
+		if err := os.Remove(filepath.Join(dir, f)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return st, false, err
+		}
+	}
+	return st, true, writeDisabledStore(d.UDID, st.Disabled, nil)
+}
+
+// withoutAutoOpen drops from a profile read back from d the jobs auto disabled only to replace them with
+// on-demand ones: the profile keeps those enabled, so plain slim must not disable them.
+func withoutAutoOpen(desired map[string]bool, d Device) map[string]bool {
+	if st, err := readAutoState(d); err == nil {
+		for _, l := range st.Disabled {
+			delete(desired, l)
+		}
+	}
+	return desired
+}
+
+// completeAuto reports whether the library and every disabled job's replacement are on the device,
+// so carrying auto's disables never leaves a job with nothing in its place.
+func completeAuto(d Device, st autoState) bool {
+	if _, err := os.Stat(filepath.Join(autoDir(d), autoLibFile)); err != nil || len(st.Jobs) == 0 {
+		return false
+	}
+	jobs := setOf(st.Jobs)
+	for _, l := range st.Disabled {
+		if autoKept[l] || !jobs[autoJobPrefix+l] {
+			return false
+		}
+		if _, err := os.Stat(filepath.Join(autoJobsDir(d), autoJobPrefix+l+".plist")); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // DisableAuto removes auto from a simulator and leaves it plainly slim, in the boot state it was in.
