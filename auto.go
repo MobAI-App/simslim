@@ -48,6 +48,10 @@ var autoKept = map[string]bool{
 	"com.apple.biomesyncd": true, "com.apple.dmd": true, "com.apple.donotdisturbd": true,
 }
 
+// autoProxies names the system processes that ask a slimmed daemon on an app's behalf: SpringBoard registers
+// apps for push with apsd. Their request waits until such an app runs, and apsd then lives as long as it.
+var autoProxies = map[string][]string{"com.apple.apsd": {"/SpringBoard.app/SpringBoard"}}
+
 // autoLaunchTriggers start a job without a request, so a slimmed daemon's replacement drops them.
 var autoLaunchTriggers = []string{"LaunchEvents", "RunAtLoad", "KeepAlive", "StartInterval", "StartCalendarInterval", "WatchPaths", "QueueDirectories", "Sockets"}
 
@@ -424,6 +428,8 @@ func (e autoEnv) job(j autoJob) map[string]any {
 	env["SIMSLIM_AUTO_IDLE"] = fmt.Sprint(e.idle)
 	if j.open {
 		env["SIMSLIM_AUTO_OPEN"] = "1"
+	} else if p := autoProxies[j.label]; len(p) > 0 {
+		env["SIMSLIM_AUTO_PROXIES"] = strings.Join(p, ",")
 	}
 	out["EnvironmentVariables"] = env
 	out["Label"] = autoJobPrefix + j.label
