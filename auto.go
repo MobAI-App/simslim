@@ -538,7 +538,13 @@ func (e autoEnv) job(j autoJob) map[string]any {
 	out["Label"] = autoJobPrefix + j.label
 	// An Adaptive daemon runs throttled unless a pending request boosts it, and the gate hands the request's
 	// port back to launchd, which drops the boost: healthd then loaded its plugins in 30-80 s instead of 1 s.
-	if t, _ := out["POSIXSpawnType"].(string); t == "" || t == "Adaptive" {
+	// A job names its type with either key.
+	kind, _ := out["ProcessType"].(string)
+	if kind == "" {
+		kind, _ = out["POSIXSpawnType"].(string)
+	}
+	if kind == "" || kind == "Adaptive" {
+		delete(out, "ProcessType")
 		out["POSIXSpawnType"] = "Interactive"
 	}
 	return out
