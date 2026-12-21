@@ -164,7 +164,8 @@ starts with that app as its parent and lives as long as it, plus `--idle`. chron
 the widget renderer) are refused instead, as they ask again every few seconds, until an installed app with a
 WidgetKit extension runs or has a widget in SpringBoard's `IconState.plist`; the same test keeps chronod up,
 so start and idle exit never loop. The library links CoreFoundation to read those plists. An open job (every other on-demand job with `EnablePressuredExit`)
-starts for anyone. Either way the daemon exits after `--idle` (30s) with no app request and no open
+starts for anyone, and so does a slimmed one in `autoOpen` (`swcd`, which the install of an app starts to
+register its universal links). Either way the daemon exits after `--idle` (30s) with no app request and no open
 app connection, which the library sees by interposing `xpc_connection_set_event_handler`; it also
 never exits before the daemon has set its first XPC handler (a slow start under DYLD_INSERT, capped at
 2 minutes), before it has read the request of the app that started it while that app runs (healthd loads its

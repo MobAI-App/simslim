@@ -51,6 +51,18 @@ func TestPlanAutoPicksSlimmedAndOnDemandJobs(t *testing.T) {
 	}
 }
 
+func TestSlimmedSwcdStartsWhenAnAppIsInstalled(t *testing.T) {
+	const label = "com.apple.swcd"
+	jobs := map[string]map[string]any{label: job(label, map[string]any{"LaunchEvents": map[string]any{"installed": true}})}
+	plan := planAuto(jobs, map[string]bool{label: true}, func(string) bool { return false })
+	if len(plan.slimmed) != 1 || !plan.slimmed[0].open || len(plan.open) != 0 {
+		t.Fatalf("plan = %+v, want swcd slimmed, open and not disabled by auto itself", plan)
+	}
+	if got := (autoEnv{}).job(plan.slimmed[0]); got["LaunchEvents"] == nil {
+		t.Error("swcd's job lost its launch events")
+	}
+}
+
 func TestAutoJobReplacesTheRuntimeJob(t *testing.T) {
 	env := autoEnv{lib: "/d/libauto.dylib", dir: "/d", idle: 30, categories: map[string][]string{"x": {"icloud", "store"}}}
 	base := job("x", map[string]any{
