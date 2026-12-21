@@ -8,6 +8,8 @@
 int proc_pidpath(int pid, void *buf, uint32_t size);
 int proc_listallpids(void *buf, int size);
 
+int isToolPid(pid_t pid); // gate.c: CoreSimulator's helper, working for simctl
+
 enum { maxPids = 8192 };
 
 // Set once by the constructor in gate.c.

@@ -49,6 +49,14 @@ void logf_(const char *fmt, const char *a, const char *b) {
 
 int isApp(const char *path) { return strstr(path, appMarker) != NULL; }
 
+// CoreSimulator's helper inside the device does what the user asks of simctl (addmedia).
+static int isTool(const char *path) { return strstr(path, "/CoreSimulator.framework/") != NULL; }
+
+int isToolPid(pid_t pid) {
+    char path[4096] = "";
+    return pid > 0 && proc_pidpath(pid, path, sizeof path) > 0 && isTool(path);
+}
+
 int isAppPid(pid_t pid) {
     char path[4096] = "";
     return pid > 0 && proc_pidpath(pid, path, sizeof path) > 0 && isApp(path);
@@ -271,7 +279,7 @@ __attribute__((constructor)) static void start(void) {
                 else mach_msg_destroy(m), free(m);
                 continue;
             }
-            int app = isApp(path);
+            int app = isApp(path) || isTool(path);
             int dep = !app && startedFor(pid, path, theirCats, sizeof theirCats) && sharedCats(theirCats, myCats, via, sizeof via);
             int screen = !app && !dep && isAppScreen(pid, path);
             if (app || dep || screen) {

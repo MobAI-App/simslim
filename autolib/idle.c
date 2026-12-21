@@ -52,7 +52,7 @@ static void auto_set_event_handler(xpc_connection_t c, xpc_handler_t h) {
         if (xpc_get_type(e) == XPC_TYPE_DICTIONARY) {
             pid_t p = peer_pid(c);
             int app = isAppPid(p);
-            if (open_ || app) lastUse = time(0);
+            if (open_ || app || isToolPid(p)) lastUse = time(0);
             if (app) noteUse(p);
             if (p == starterPid) starterServed = 1;
         }
