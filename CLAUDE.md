@@ -152,7 +152,7 @@ that is slimmed or that launchd starts on demand, and loads the library in `auto
 `DYLD_INSERT_LIBRARIES`: `gate.c` is the gate, `idle.c` the idle exit, `proxy.c` the proxy checks, and
 `auto.h` what they share. The folder is embedded with `go:embed`, compiled with the iOS simulator SDK
 into one dylib on first use and cached under `~/Library/Caches/simslim/auto/`. A replacement job that would be
-`Adaptive` (or has no `POSIXSpawnType`) is `Interactive`: the gate hands the request's port back to launchd, which
+`Adaptive` (in `POSIXSpawnType` or `ProcessType`, or has neither) is `Interactive`: the gate hands the request's port back to launchd, which
 drops the boost an Adaptive daemon starts with, and healthd then loaded its plugins throttled (30-80 s, not 1 s). A slimmed daemon's job holds its Mach
 services and starts the daemon only when an installed app (or a daemon started for one, sharing a
 category) asks; anyone else is refused, as if it were disabled. The exception is a proxy in

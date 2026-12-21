@@ -89,6 +89,17 @@ func TestAutoJobReplacesTheRuntimeJob(t *testing.T) {
 			t.Errorf("POSIXSpawnType %q became %v, want %s", in, got, want)
 		}
 	}
+	// contactsd and remindd name their type with ProcessType instead.
+	adaptive := env.job(autoJob{label: "x", job: job("x", map[string]any{"ProcessType": "Adaptive"})})
+	if _, ok := adaptive["ProcessType"]; ok || adaptive["POSIXSpawnType"] != "Interactive" {
+		t.Errorf("ProcessType Adaptive became %v / %v, want only POSIXSpawnType Interactive", adaptive["ProcessType"], adaptive["POSIXSpawnType"])
+	}
+	for _, kind := range []string{"App", "Background"} {
+		got := env.job(autoJob{label: "x", job: job("x", map[string]any{"ProcessType": kind})})
+		if _, ok := got["POSIXSpawnType"]; ok || got["ProcessType"] != kind {
+			t.Errorf("ProcessType %s became %v / %v, want it kept", kind, got["ProcessType"], got["POSIXSpawnType"])
+		}
+	}
 
 	if _, ok := got["SIMSLIM_AUTO_PROXIES"]; ok {
 		t.Error("a daemon without proxies must not get SIMSLIM_AUTO_PROXIES")
