@@ -61,6 +61,7 @@ func newApp() *cli.Command {
 			&cli.StringFlag{Name: "except", Usage: "comma-separated category IDs to leave fully enabled (see `simslim profiles`)"},
 			&cli.StringFlag{Name: "keep", Usage: "comma-separated launchd labels to keep running"},
 			&cli.BoolFlag{Name: "no-reboot", Usage: "stop the daemons in the current boot session without a reboot (works on every runtime; lost at the next reboot on iOS/tvOS < 18.5, watchOS < 11.5, and visionOS < 2.5)"},
+			&cli.BoolFlag{Name: "no-boot", Usage: "configure a shutdown simulator and leave it off; its next boot comes up slim"},
 			preserveBootStateFlag("return an initially shutdown simulator to shutdown after reconfiguration"),
 		}, Action: cmdOn},
 		{Name: "off", Flags: []cli.Flag{

@@ -91,6 +91,10 @@ one `launchctl unload -w` per 64 plists, which writes the same override as
 `launchctl list` back, and only labels still enabled or loaded take the
 per-label path; any failure in the batch just means more labels do.
 
+`EnableSlimNoBoot` (`on --no-boot`) writes the same offline store as
+`ensureOffline` below, to a shutdown device only, and never boots it, so it
+cannot read the result back: the caller boots the device and runs `verify`.
+
 **The offline fast path.** On a runtime with persistent overrides `ensureOffline`
 takes over: `disabled_store.go` writes the overrides directly and boots the
 device once, already slim, skipping every `launchctl` spawn *and* the reboot that

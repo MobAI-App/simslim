@@ -115,6 +115,7 @@ simslim profiles         # what a slim boot turns off
 simslim profiles <id>    # the launchd labels in one category
 simslim on <udid>        # slim a simulator and reboot it slim
 simslim on <udid> --no-reboot   # slim the current boot session, no reboot
+simslim on <udid> --no-boot     # slim a shutdown simulator, leave it off
 simslim off <udid>       # put it back to stock
 simslim auto <udid>      # slim it, with services starting when an app needs them (iOS)
 simslim auto off <udid>  # back to a plain slim simulator
@@ -277,6 +278,20 @@ simslim verify <udid> --profile ci.json || simslim on <udid> --profile ci.json
 Where `doctor` answers "do the features my tests need still work?", `verify`
 answers "is this simulator in exactly the slim state I configured?". Supports
 `--json`.
+
+### Slimming before another tool boots the simulator
+
+`simslim on --no-boot` configures a shutdown simulator and leaves it off, so a
+tool that does its own boot gets a slim simulator from that boot. It takes the
+same `--profile`/`--except`/`--keep` selection as `on`, and needs a runtime with
+persistent overrides (iOS/tvOS 18.5, watchOS 11.5, visionOS 2.5 or newer).
+
+```sh
+simslim on <udid> --no-boot --profile ci.json
+xcrun simctl boot <udid>
+xcrun simctl bootstatus <udid>
+simslim verify <udid> --profile ci.json
+```
 
 ### Slimming without a reboot
 
