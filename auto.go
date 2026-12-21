@@ -84,6 +84,10 @@ var autoKept = map[string]bool{
 	"com.apple.biomesyncd": true, "com.apple.dmd": true, "com.apple.donotdisturbd": true,
 }
 
+// autoOpen are slimmed daemons that start for anyone and keep their launch events, stopping when idle: swcd
+// registers an app's universal links when the app is installed, which no app asks for.
+var autoOpen = map[string]bool{"com.apple.swcd": true}
+
 // autoProxies names the system processes that ask a slimmed daemon on an app's behalf: SpringBoard registers
 // apps for push with apsd, and SpringBoard and the widget renderer ask chronod for widgets. The daemon starts
 // while an installed app that uses it runs or, for chronod, while one of its widgets is on the Home Screen.
@@ -473,7 +477,7 @@ func planAuto(jobs map[string]map[string]any, desired map[string]bool, stockDisa
 		}
 		switch {
 		case desired[label]:
-			plan.slimmed = append(plan.slimmed, autoJob{label: label, job: job})
+			plan.slimmed = append(plan.slimmed, autoJob{label: label, job: job, open: autoOpen[label]})
 		case autoKept[label] || stockDisabled(label) || runsAlways(job) || job["EnablePressuredExit"] != true:
 		default:
 			plan.onDemand = append(plan.onDemand, autoJob{label: label, job: job, open: true})
