@@ -155,7 +155,7 @@ into one dylib on first use and cached under `~/Library/Caches/simslim/auto/`. A
 `Adaptive` (in `POSIXSpawnType` or `ProcessType`, or has neither) is `Interactive`: the gate hands the request's port back to launchd, which
 drops the boost an Adaptive daemon starts with, and healthd then loaded its plugins throttled (30-80 s, not 1 s). A slimmed daemon's job holds its Mach
 services and starts the daemon only when an installed app (or a daemon started for one, sharing a
-category) asks; anyone else is refused, as if it were disabled. The exception is a proxy in
+category, or a system screen the app opened, `isAppScreen`: the photo picker is an extension of the runtime) asks; anyone else is refused, as if it were disabled. The exception is a proxy in
 `autoProxies` (SpringBoard for apsd, which registers apps for push): a refusal sends its client into a
 growing reconnect backoff that drops the app's request, so its message is parked (taken off the port and held, so the senders behind it are still refused)
 until an installed app with `aps-environment` runs; at hand-over the held request fails once, and the proxy

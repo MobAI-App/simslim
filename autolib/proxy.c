@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/sysctl.h>
 #include <time.h>
 #include <unistd.h>
 #include "auto.h"
@@ -139,6 +140,53 @@ static int placedWidget(void) {
     if (icons) CFRelease(icons);
     CFRelease(apps);
     return placed;
+}
+
+static long startedAt(pid_t pid) {
+    struct kinfo_proc k = {0};
+    size_t n = sizeof k;
+    int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
+    return sysctl(mib, 4, &k, &n, NULL, 0) == 0 && n ? k.kp_proc.p_starttime.tv_sec : 0;
+}
+
+// Extension points (a prefix is enough) that work in the background: the system starts them while an app runs, not for it.
+static const char *const backgroundPoints[] = {
+    "com.apple.widgetkit-extension", "com.apple.appintents-extension", "com.apple.intents-service", "com.apple.AudioUnit-Speech",
+    "com.apple.amsengagementd-extension", "com.apple.diagnosticextensions-service", "com.apple.posterkit.provider",
+    "com.apple.followup-extension", "com.apple.mlhost.worker", "com.apple.mlruntime.", "com.apple.spotlight.",
+};
+
+// isAppScreen reports whether a system process is a screen an installed app opened (the photo picker, a payment sheet):
+// an extension that shows UI, or a hidden system app, that started after an app that still runs.
+int isAppScreen(pid_t pid, const char *path) {
+    static char buf[65536];
+    char info[4200];
+    snprintf(info, sizeof info, "%s", path);
+    char *slash = strrchr(info, '/');
+    // These hidden apps are the system's own: it starts them again at any time.
+    if (!slash || strstr(path, "/WidgetRenderer_") || strstr(path, "/InputUI.app/") || strstr(path, "/Spotlight.app/")) return 0;
+    *slash = 0;
+    size_t n = strlen(info);
+    int ext = n > 6 && !strcmp(info + n - 6, ".appex");
+    int hidden = n > 4 && !strcmp(info + n - 4, ".app") && strstr(info, "/Applications/");
+    if (!ext && !hidden) return 0;
+    strlcat(info, "/Info.plist", sizeof info);
+    int fd = open(info, O_RDONLY);
+    if (fd < 0) return 0;
+    ssize_t r = read(fd, buf, sizeof buf);
+    close(fd);
+    static const char tags[] = "SBAppTags", tag[] = "hidden";
+    if (r <= 0) return 0;
+    for (size_t i = 0; ext && i < sizeof backgroundPoints / sizeof *backgroundPoints; i++)
+        if (memmem(buf, (size_t)r, backgroundPoints[i], strlen(backgroundPoints[i]))) return 0;
+    if (hidden && !(memmem(buf, (size_t)r, tags, sizeof tags - 1) && memmem(buf, (size_t)r, tag, sizeof tag - 1))) return 0;
+    static pid_t pids[maxPids];
+    char app[4096];
+    long screen = startedAt(pid);
+    int count = proc_listallpids(pids, sizeof pids);
+    for (int i = 0; i < count; i++)
+        if (pids[i] > 0 && proc_pidpath(pids[i], app, sizeof app) > 0 && !strncmp(app, appsDir, strlen(appsDir)) && !strstr(app, ".appex/") && startedAt(pids[i]) <= screen) return 1;
+    return 0;
 }
 
 // wantedApp finds what a proxy may be asking this daemon for: a running installed app that uses it (its pid),

@@ -1,5 +1,5 @@
 // gate.c: a slimmed daemon's job runs this first. It holds the daemon's Mach services, starts the daemon
-// for an installed app (or a daemon started for one), and refuses anyone else as if the daemon were off.
+// for an installed app (or a daemon started for one, or a system screen it opened), and refuses anyone else as if the daemon were off.
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -273,10 +273,11 @@ __attribute__((constructor)) static void start(void) {
             }
             int app = isApp(path);
             int dep = !app && startedFor(pid, path, theirCats, sizeof theirCats) && sharedCats(theirCats, myCats, via, sizeof via);
-            if (app || dep) {
+            int screen = !app && !dep && isAppScreen(pid, path);
+            if (app || dep || screen) {
                 logf_("started for %s (%s)", path, names[k]);
-                recordStarted(app ? myCats : via);
-                if (dep) parentPid = pid, snprintf(parentPath, sizeof parentPath, "%s", path);
+                recordStarted(dep ? via : myCats);
+                if (dep || screen) parentPid = pid, snprintf(parentPath, sizeof parentPath, "%s", path);
                 else starterPid = pid, snprintf(starterPath, sizeof starterPath, "%s", path);
                 release(1);
                 handOver(set, ports, n);
