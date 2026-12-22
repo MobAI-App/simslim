@@ -463,3 +463,15 @@ func TestCarryAutoToCloneRemovesIncompleteAuto(t *testing.T) {
 		})
 	}
 }
+
+func TestMakeServiceDirs(t *testing.T) {
+	d := Device{DataPath: t.TempDir()}
+	for range 2 {
+		if err := makeServiceDirs(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if st, err := os.Stat(filepath.Join(d.DataPath, "Library", "Shortcuts")); err != nil || !st.IsDir() {
+		t.Errorf("no Shortcuts folder: %v", err)
+	}
+}

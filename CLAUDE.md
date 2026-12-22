@@ -174,7 +174,8 @@ daemon's service ports: they merge with the receive right it checks in, and its 
 CoreSimulator's helper (`simctl addmedia`) counts as an app's, but its open connection does not: it never closes. **This is
 the one exception to "only managed labels are mutated"**: auto disables the unmanaged on-demand jobs
 it replaces, listed in `data/Library/simslim/auto.json` before boot, so `auto off`, `on`, `off`
-(`ensureDevice` removes auto unless asked to keep it) and a failed setup restore exactly those.
+(`ensureDevice` removes auto unless asked to keep it) and a failed setup restore exactly those. `makeServiceDirs` creates the folder `siriactionsd`
+needs for its database, which only a stock boot makes.
 A `simslim clone` keeps auto (`restoreCloneProfile`): the clone's job plists are already rebased to its
 UDID, so `carryAutoToClone` writes those disables to the clone's store, clears the source's boot files
 (`started/`, `ready`, the log), and the clone is checked with `checkAuto`. Auto state that is unreadable or

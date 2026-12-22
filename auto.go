@@ -197,6 +197,9 @@ func EnableAuto(ctx context.Context, set, udid string, p Profile, idle time.Dura
 	if err := writeAutoState(d, st); err != nil {
 		return res, err
 	}
+	if err := makeServiceDirs(d); err != nil {
+		return res, err
+	}
 	var restore []string
 	for _, l := range previous.Disabled {
 		if !setOf(plan.open)[l] {
@@ -335,6 +338,12 @@ func clearAuto(d Device, st autoState) error {
 		return err
 	}
 	return os.RemoveAll(autoDir(d))
+}
+
+// makeServiceDirs creates the folder siriactionsd keeps its database in. A stock boot does, but under auto
+// nothing has when an app first asks, and siriactionsd then answers with an error.
+func makeServiceDirs(d Device) error {
+	return os.MkdirAll(filepath.Join(d.DataPath, "Library", "Shortcuts"), 0o755)
 }
 
 func shutDownForAuto(ctx context.Context, d Device, report Reporter) error {
