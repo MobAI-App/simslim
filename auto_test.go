@@ -30,6 +30,7 @@ func TestPlanAutoPicksSlimmedAndOnDemandJobs(t *testing.T) {
 		"keepalive.false":  job("keepalive.false", map[string]any{"KeepAlive": false, "EnablePressuredExit": true}),
 		"never.stopped":    job("never.stopped", map[string]any{"EnableTransactions": true}),
 		"runatload":        job("runatload", map[string]any{"RunAtLoad": true}),
+		"instances":        job("instances", map[string]any{"MultipleInstances": true, "EnablePressuredExit": true}),
 		"keepalive":        job("keepalive", map[string]any{"KeepAlive": map[string]any{"SuccessfulExit": false}}),
 		"stock.disabled":   job("stock.disabled", map[string]any{"EnablePressuredExit": true}),
 		"com.apple.sleepd": job("com.apple.sleepd", map[string]any{"EnablePressuredExit": true}),

@@ -186,7 +186,8 @@ An open job must have `EnablePressuredExit`: launchd never stops a job without i
 it up, and some (VoiceOver, kbd) work with no request to show for it. `autoKept` (the forbidden labels
 except `nanotimekitcompaniond`, plus `nsurlsessiond`, whose idle exit would cut a suspended app's
 background download) and jobs the runtime disables itself
-are never replaced. `readJobs` skips a label with more than one plist (launchd picks one by OS variant). After boot
+are never replaced. `readJobs` skips a label with more than one plist (launchd picks one by OS variant). A `MultipleInstances`
+job (`GSSCred`) stays as it is too: it crashes with the library loaded. After boot
 `checkAuto` reads the disables back, scans the launchd.log written since the boot for replacement
 jobs launchd refused, and waits for the library's `ready` file; if any fails the device falls back
 to plain slim. `enable`/`disable` refuse an auto
