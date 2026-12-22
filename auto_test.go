@@ -273,7 +273,7 @@ func TestBuildAutoLibCompilesOncePerSource(t *testing.T) {
 			}
 			names = append(names, filepath.Base(src))
 		}
-		if strings.Join(names, ",") != "gate.c,idle.c,proxy.c" {
+		if strings.Join(names, ",") != "gate.c,idle.c,proxy.c,push.c" {
 			t.Errorf("compiled %v, want every C file of autolib", names)
 		}
 		return os.WriteFile(out, []byte("lib"), 0o644)

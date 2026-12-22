@@ -718,7 +718,7 @@ func buildAutoLib(ctx context.Context) (string, error) {
 
 var compileAutoLib = func(ctx context.Context, srcs []string, out, arch string) error {
 	args := []string{"-sdk", "iphonesimulator", "clang", "-arch", arch, "-mios-simulator-version-min=18.0", "-O2", "-fblocks",
-		"-fvisibility=hidden", "-dynamiclib", "-framework", "CoreFoundation"}
+		"-fvisibility=hidden", "-dynamiclib", "-framework", "CoreFoundation", "-lobjc"}
 	cc := exec.CommandContext(ctx, "xcrun", append(append(args, srcs...), "-o", out)...)
 	if b, err := cc.CombinedOutput(); err != nil {
 		return fmt.Errorf("compile the on-demand library (needs Xcode's iOS simulator SDK): %v: %s", err, strings.TrimSpace(string(b)))

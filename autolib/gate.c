@@ -107,6 +107,7 @@ static void recordStarted(const char *cats) {
 // the daemon's own main check in and serve them.
 static void handOver(mach_port_t set, mach_port_t *ports, int n) {
     handedOver = 1;
+    if (strstr(label, "com.apple.apsd")) connectSooner();
     lastUse = handedAt = time(0);
     if (n >= 0) {
         mach_port_mod_refs(mach_task_self(), set, MACH_PORT_RIGHT_PORT_SET, -1);
