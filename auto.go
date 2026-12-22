@@ -487,8 +487,12 @@ func planAuto(jobs map[string]map[string]any, desired map[string]bool, stockDisa
 	return plan
 }
 
-// runsAlways reports a job launchd keeps running rather than starting on demand.
+// runsAlways reports a job launchd keeps running rather than starting on demand, or runs once per client.
 func runsAlways(job map[string]any) bool {
+	// GSSCred runs an instance per client and crashes with a library loaded into it: Safari then waits on it forever.
+	if v, ok := job["MultipleInstances"].(bool); ok && v {
+		return true
+	}
 	if v, ok := job["RunAtLoad"].(bool); ok && v {
 		return true
 	}
