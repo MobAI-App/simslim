@@ -40,3 +40,6 @@ extern int widgets;
 int isProxy(const char *path);
 pid_t wantedApp(char *path, size_t n);
 int isAppScreen(pid_t pid, const char *path);
+
+// push.c
+void connectSooner(void);
