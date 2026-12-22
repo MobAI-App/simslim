@@ -1,5 +1,6 @@
 // idle.c: ends a started daemon once no app has used it for SIMSLIM_AUTO_IDLE seconds.
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,7 +12,7 @@
 // The iOS SDK marks this unavailable; the simulator's libxpc exports it.
 extern pid_t peer_pid(xpc_connection_t) __asm("_xpc_connection_get_pid");
 
-enum { startupLimit = 120, restAfter = 120, maxUsers = 64 };
+enum { startupLimit = 120, restAfter = 120, maxUsers = 64, stopLimit = 5 };
 
 static _Atomic int appConns, serving;
 static int restReplies, lastReplies = -1;
@@ -90,6 +91,17 @@ static int busy(void) {
     return replies > restReplies;
 }
 
+// stop asks the daemon to end, as launchd does, so it saves first: swcd writes an app's links 23 s late, or on SIGTERM.
+// Some daemons ignore the signal; those are ended after stopLimit seconds, unless an app has come back.
+static void stop(void) {
+    long asked = time(0);
+    kill(getpid(), SIGTERM);
+    for (;;) {
+        sleep(1);
+        if (time(0) - asked >= stopLimit && appConns <= 0 && !awaited() && !busy()) _exit(0);
+    }
+}
+
 void *idleWatch(void *arg) {
     int step = idleLimit < 2 ? idleLimit : 2;
     for (;;) {
@@ -104,7 +116,7 @@ void *idleWatch(void *arg) {
                 continue;
             }
             logf_("idle for %s s, exiting%s", getenv("SIMSLIM_AUTO_IDLE"), "");
-            _exit(0);
+            stop();
         }
     }
     return NULL;

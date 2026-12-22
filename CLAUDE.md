@@ -169,7 +169,8 @@ register its universal links). Either way the daemon exits after `--idle` (30s) 
 app connection, which the library sees by interposing `xpc_connection_set_event_handler`; it also
 never exits before the daemon has set its first XPC handler (a slow start under DYLD_INSERT, capped at
 2 minutes), before it has read the request of the app that started it while that app runs (healthd loads its
-plugins for 10-60 s first; also capped at 2 minutes), or while it holds more send-once (reply) rights than at rest. Never take rights to the
+plugins for 10-60 s first; also capped at 2 minutes), or while it holds more send-once (reply) rights than at rest. It ends with SIGTERM,
+so the daemon saves what it has not written yet (swcd otherwise lost an app's links on every reinstall), and `_exit` 5 s later if the daemon ignores that. Never take rights to the
 daemon's service ports: they merge with the receive right it checks in, and its services stop replying. A request from
 CoreSimulator's helper (`simctl addmedia`) counts as an app's, but its open connection does not: it never closes. **This is
 the one exception to "only managed labels are mutated"**: auto disables the unmanaged on-demand jobs
