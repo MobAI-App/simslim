@@ -182,6 +182,186 @@ func EnableAuto(ctx context.Context, set, udid string, p Profile, idle time.Dura
 	return res, nil
 }
 
+// EnableAutoNoReboot is EnableAuto in the running boot session: each daemon auto replaces is stopped and its
+// on-demand job loaded in its place. A simulator that is not booted takes the EnableAuto route, with one boot.
+func EnableAutoNoReboot(ctx context.Context, set, udid string, p Profile, idle time.Duration, report Reporter) (AutoResult, error) {
+	d, err := FindDevice(ctx, udid, set)
+	if err != nil {
+		return AutoResult{Action: "auto", UDID: udid}, err
+	}
+	if d.State != "Booted" {
+		return EnableAuto(ctx, set, udid, p, idle, report)
+	}
+	res := AutoResult{Action: "auto", UDID: udid, IdleSeconds: int(idle / time.Second)}
+	s, err := newAutoSetup(ctx, set, udid, p, idle, report)
+	if err != nil {
+		return res, err
+	}
+	same := s.installed(ctx)
+	res.Slimmed, res.OnDemand = len(s.plan.slimmed), len(s.plan.onDemand)
+	if same {
+		return res, nil
+	}
+	if AutoEnabled(d) {
+		return res, errors.New("this simulator already has on-demand services with other settings, which only a reboot can change; run `simslim auto` without --no-reboot")
+	}
+	disabled, err := readDisabled(ctx, d.Set, udid)
+	if err != nil {
+		return res, err
+	}
+	s.build(disabled)
+	res.Slimmed, res.OnDemand = len(s.plan.slimmed), len(s.plan.onDemand)
+	if err := s.write(); err != nil {
+		return res, err
+	}
+	res.Changed = true
+	if err := s.swapLive(ctx, report); err != nil {
+		report.report("On-demand services did not come up; going back to a plain slim simulator...")
+		if rerr := s.undoLive(ctx); rerr != nil {
+			return res, fmt.Errorf("%v; restoring a plain slim simulator also failed: %w", err, rerr)
+		}
+		return res, fmt.Errorf("on-demand services could not start without a reboot (%v); the simulator is plainly slim instead", err)
+	}
+	return res, nil
+}
+
+// swapLive stops the daemons auto replaces in the running boot session and loads the replacement jobs.
+func (s *autoSetup) swapLive(ctx context.Context, report Reporter) error {
+	stop := sortedKeys(withAutoOpen(s.p.DesiredForDevice(s.d), s.plan.open))
+	for _, l := range s.plan.open {
+		if !slices.Contains(stop, l) {
+			stop = append(stop, l)
+		}
+	}
+	before, err := loadedInAnyDomain(ctx, s.d)
+	if err != nil {
+		return err
+	}
+	s.before = before
+	report.report(fmt.Sprintf("Stopping %d background services in this boot session...", len(stop)))
+	if err := stopServices(ctx, s.d, stop, report); err != nil {
+		return err
+	}
+	report.report(fmt.Sprintf("Loading %d on-demand jobs...", len(s.plists)))
+	// Without -w: that would leave an override for auto's own labels.
+	batchJobs(ctx, s.d.Set, s.d.UDID, []string{"load"}, s.jobPaths())
+	paths := map[string]string{}
+	for _, l := range s.state.Jobs {
+		if label := strings.TrimPrefix(l, autoJobPrefix); before[label] && !plistDisabled(s.jobs[label]) {
+			paths[l] = filepath.Join(autoJobsDir(s.d), l+".plist")
+		}
+	}
+	if err := bootstrapMissing(ctx, s.d, paths); err != nil {
+		return err
+	}
+	return checkAuto(ctx, s.d, s.plan.open, launchdLogSize(s.d.UDID))
+}
+
+// undoLive unloads the replacement jobs, starts the jobs auto alone stopped, and deletes auto's files.
+func (s *autoSetup) undoLive(ctx context.Context) error {
+	batchJobs(ctx, s.d.Set, s.d.UDID, []string{"unload"}, s.jobPaths())
+	left, err := loadedInAnyDomain(ctx, s.d)
+	if err != nil {
+		return err
+	}
+	for _, l := range s.state.Jobs {
+		if left[l] { // one in the system domain
+			spawnCtx, cancel := context.WithTimeout(ctx, SpawnTimeout)
+			_ = launchctlCmd(spawnCtx, s.d.Set, s.d.UDID, "bootout", "system/"+l).Run()
+			cancel()
+		}
+	}
+	var paths []string
+	loaded := map[string]string{}
+	for _, l := range s.plan.open {
+		paths = append(paths, s.paths[l])
+		if s.before[l] {
+			loaded[l] = s.paths[l]
+		}
+	}
+	loadJobs(ctx, s.d.Set, s.d.UDID, paths)
+	disabled, err := readDisabled(ctx, s.d.Set, s.d.UDID)
+	if err != nil {
+		return err
+	}
+	for _, l := range s.plan.open {
+		if disabled[l] {
+			return fmt.Errorf("%s is still disabled", l)
+		}
+	}
+	if err := bootstrapMissing(ctx, s.d, loaded); err != nil {
+		return err
+	}
+	if err := removeAutoJobs(s.d); err != nil {
+		return err
+	}
+	return os.RemoveAll(autoDir(s.d))
+}
+
+// bootstrapMissing loads what a batch load left out: that reaches only the user domain, while a job of the
+// system session, such as the container manager installd needs, goes into the system domain.
+func bootstrapMissing(ctx context.Context, d Device, plists map[string]string) error {
+	loaded, err := loadedInAnyDomain(ctx, d)
+	if err != nil {
+		return err
+	}
+	rest := map[string]string{}
+	for l, path := range plists {
+		if !loaded[l] {
+			rest[l] = path
+		}
+	}
+	if len(rest) == 0 {
+		return nil
+	}
+	bootstrapJobs(ctx, d.Set, d.UDID, rest)
+	if loaded, err = loadedInAnyDomain(ctx, d); err != nil {
+		return err
+	}
+	for l := range rest {
+		if !loaded[l] {
+			return fmt.Errorf("launchd did not load %s", l)
+		}
+	}
+	return nil
+}
+
+// loadedInAnyDomain adds the system domain's jobs to loadedLabels, which `launchctl list` leaves out.
+func loadedInAnyDomain(ctx context.Context, d Device) (map[string]bool, error) {
+	loaded, err := loadedLabels(ctx, d.Set, d.UDID)
+	if err != nil {
+		return nil, err
+	}
+	out, err := readLaunchd(ctx, d.Set, d.UDID, "print", "system")
+	if err != nil {
+		return nil, err
+	}
+	for l := range parseDomainServices(string(out)) {
+		loaded[l] = true
+	}
+	return loaded, nil
+}
+
+// parseDomainServices reads the labels in the "services" block of `launchctl print <domain>`.
+func parseDomainServices(out string) map[string]bool {
+	labels := map[string]bool{}
+	in := false
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case line == "services = {":
+			in = true
+		case line == "}":
+			in = false
+		case in:
+			if f := strings.Fields(line); len(f) >= 3 {
+				labels[f[len(f)-1]] = true
+			}
+		}
+	}
+	return labels
+}
+
 func (s *autoSetup) jobPaths() []string {
 	paths := make([]string, 0, len(s.state.Jobs))
 	for _, l := range s.state.Jobs {
@@ -197,7 +377,9 @@ type autoSetup struct {
 	idle     int
 	lib      string // the built library on the host
 	jobs     map[string]map[string]any
+	paths    map[string]string // the runtime's plist of each job; some file names differ from the label
 	previous autoState
+	before   map[string]bool // what was loaded before a live swap
 
 	plan   autoPlan
 	state  autoState
@@ -230,7 +412,7 @@ func newAutoSetup(ctx context.Context, set, udid string, p Profile, idle time.Du
 		return nil, err
 	}
 	report.report("Reading the runtime's launchd jobs...")
-	s.jobs = readJobs(ctx, root)
+	s.jobs, s.paths = readJobs(ctx, root)
 	s.previous, _ = readAutoState(d)
 	return s, nil
 }
@@ -711,15 +893,15 @@ func labelCategories() map[string][]string {
 	return cats
 }
 
-// readJobs reads every job plist of a runtime, by label. A plist plutil cannot turn into JSON (one
+// readJobs reads every job plist of a runtime, and its path, by label. A plist plutil cannot turn into JSON (one
 // holding data or dates), or a label with several plists (launchd picks one by OS variant), is left as it is.
-func readJobs(ctx context.Context, root string) map[string]map[string]any {
+func readJobs(ctx context.Context, root string) (jobs map[string]map[string]any, jobPaths map[string]string) {
 	var paths []string
 	for _, dir := range launchdJobDirs {
 		names, _ := filepath.Glob(filepath.Join(root, dir, "*.plist"))
 		paths = append(paths, names...)
 	}
-	jobs := map[string]map[string]any{}
+	jobs, jobPaths = map[string]map[string]any{}, map[string]string{}
 	seen := map[string]int{}
 	var mu sync.Mutex
 	work := make(chan string)
@@ -735,7 +917,7 @@ func readJobs(ctx context.Context, root string) map[string]map[string]any {
 					continue
 				}
 				mu.Lock()
-				jobs[label] = job
+				jobs[label], jobPaths[label] = job, path
 				seen[label]++
 				mu.Unlock()
 			}
@@ -751,7 +933,7 @@ func readJobs(ctx context.Context, root string) map[string]map[string]any {
 			delete(jobs, label)
 		}
 	}
-	return jobs
+	return jobs, jobPaths
 }
 
 func readJob(ctx context.Context, path string) (map[string]any, error) {

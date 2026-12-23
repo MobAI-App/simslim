@@ -200,7 +200,12 @@ job (`GSSCred`) stays as it is too: it crashes with the library loaded. After bo
 jobs launchd refused, and waits for the library's `ready` file; if any fails the device falls back
 to plain slim. Before touching anything `autoSetup.installed` compares the device with what `EnableAuto`
 would write (library, jobs, state, overrides and, when booted, the loaded jobs), and an identical one is
-never restarted; anything it cannot confirm counts as different. `enable`/`disable` refuse an auto
+never restarted; anything it cannot confirm counts as different. `EnableAutoNoReboot` (`auto --no-reboot`)
+stops the replaced jobs with `stopServices` and loads the replacements in the running session: `launchctl load`
+(without `-w`, which would leave overrides for auto's own labels) reaches only the user domain and `launchctl list`
+shows only that one, so `bootstrapMissing` puts the `LimitLoadToSessionType` System jobs into the system domain
+(installs fail without `containermanagerd.system`); jobs launchd did not have loaded before are not expected
+after. A failure is undone live (`undoLive`), leaving it plainly slim. `enable`/`disable` refuse an auto
 device and `watch` skips it.
 The library logs to `data/Library/simslim/auto.log` (`<unix time> [<pid>] <job label> <message>`, started
 over past 1 MiB): `started for`, `parked`, `refused`, `kept for`, `idle for … exiting`, and `used by` for

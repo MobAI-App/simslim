@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -623,7 +624,7 @@ func runtimeRoot(ctx context.Context, runtimeID string) (string, error) {
 // what is missing label by label. A chunk that runs out of time ends the
 // batch, so a slow host keeps the rest of its budget for that per-label path.
 func unloadJobs(ctx context.Context, set, udid string, paths []string) {
-	batchJobs(ctx, set, udid, "unload", paths)
+	batchJobs(ctx, set, udid, []string{"unload", "-w"}, paths)
 }
 
 // loadJobs is the mirror of unloadJobs: one `launchctl load -w` per chunk lifts
@@ -631,13 +632,13 @@ func unloadJobs(ctx context.Context, set, udid string, paths []string) {
 // whichever domain its plist belongs to. launchctl exits 0 even when a job
 // fails to load, so the caller reads the state back here too.
 func loadJobs(ctx context.Context, set, udid string, paths []string) {
-	batchJobs(ctx, set, udid, "load", paths)
+	batchJobs(ctx, set, udid, []string{"load", "-w"}, paths)
 }
 
-func batchJobs(ctx context.Context, set, udid, verb string, paths []string) {
+func batchJobs(ctx context.Context, set, udid string, verb, paths []string) {
 	for start := 0; start < len(paths); start += unloadChunk {
 		end := min(start+unloadChunk, len(paths))
-		args := simctlArgs(set, append([]string{"spawn", udid, "launchctl", verb, "-w"}, paths[start:end]...)...)
+		args := simctlArgs(set, slices.Concat([]string{"spawn", udid, "launchctl"}, verb, paths[start:end])...)
 		spawnCtx, cancel := context.WithTimeout(ctx, SpawnTimeout)
 		_ = exec.CommandContext(spawnCtx, "xcrun", args...).Run()
 		expired := spawnCtx.Err() != nil

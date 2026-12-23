@@ -378,6 +378,7 @@ for 30 seconds (`--idle`). Memory goes back down when the app is done.
 
 ```sh
 simslim auto <udid>               # slim, services on demand; reboots the simulator
+simslim auto <udid> --no-reboot   # the same on a booted simulator, without the reboot
 simslim auto <udid> --idle 2m     # keep a service up for 2 minutes after its last use
 simslim status <udid>             # reports "services start on demand"
 simslim auto report <udid>        # which services apps started or used, and when
@@ -427,6 +428,11 @@ What to expect:
   caches it in `~/Library/Caches/simslim/auto/`.
 - `on` and `off` take on-demand services off first. `enable` and `disable`
   refuse a simulator that uses them, and `watch` leaves it alone.
+- `--no-reboot` swaps the services of a booted simulator in the running boot
+  session, which takes about 30 seconds; apps and the Home Screen stay up, but a
+  running app loses its open connections to the services that are swapped. If it
+  does not work, the simulator is plainly slim instead. Other settings on a
+  simulator that already uses `auto` need the reboot.
 - Running `auto` again with the same settings changes nothing and does not
   restart the simulator; one that is off is only booted.
 - `simslim clone` keeps on-demand services on the clone, with the source's

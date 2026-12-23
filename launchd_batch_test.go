@@ -81,8 +81,10 @@ func TestLaunchdJobPlistsMatchesTheLabelInside(t *testing.T) {
 // FAKE_SLOW_UNLOAD makes every unload outlast its spawn timeout. `load -w`
 // lifts each override and loads the job, `enable` lifts one override, and
 // `bootstrap` loads one job unless it is still disabled; labels listed in
-// $FAKE_NOLOAD never load in this boot session. FAKE_STATE overrides the
-// device state the listing reports, and FAKE_DATA its data directory. While $FAKE_TEARDOWN holds a positive
+// $FAKE_NOLOAD never load in this boot session. Without -w, load and unload leave
+// the overrides alone, and a load writes auto's ready file in $FAKE_DATA. Labels
+// matching the pattern $FAKE_SYSTEM are in the system domain, which list and load miss. FAKE_STATE overrides the
+// device state the listing reports. While $FAKE_TEARDOWN holds a positive
 // count, each spawn uses one up and fails with launchd_sim's error 124, the
 // way a simulator answers while its boot session starts or tears down.
 // FAKE_SPAWN_ERROR makes every spawn fail with another error, and FAKE_HANG
@@ -111,22 +113,25 @@ case "$1 $2" in
   *) exit 99 ;;
 esac
 verb=$2
+system() { case "$1" in $FAKE_SYSTEM) return 0 ;; esac; return 1; }
 case "$verb" in
   print-disabled) for f in "$FAKE_DIS"/*; do [ -e "$f" ] && printf '\t"%s" => disabled\n' "${f##*/}"; done ;;
-  list) printf 'PID\tStatus\tLabel\n'; for f in "$FAKE_LOADED"/*; do [ -e "$f" ] && printf -- '-\t0\t%s\n' "${f##*/}"; done ;;
+  list) printf 'PID\tStatus\tLabel\n'; for f in "$FAKE_LOADED"/*; do [ -e "$f" ] && ! system "${f##*/}" && printf -- '-\t0\t%s\n' "${f##*/}"; done ;;
+  print) echo 'services = {'; for f in "$FAKE_LOADED"/*; do [ -e "$f" ] && system "${f##*/}" && printf '\t 0 - \t%s\n' "${f##*/}"; done; echo '}' ;;
   unload)
     [ -n "$FAKE_SLOW_UNLOAD" ] && exec sleep 5
-    shift 3
+    shift 2; w=; [ "$1" = -w ] && { w=1; shift; }
     for p in "$@"; do
-      l=${p##*/}; l=${l%.plist}; : > "$FAKE_DIS/$l"
-      grep -qx "$l" "$FAKE_STUCK" 2>/dev/null || rm -f "$FAKE_LOADED/$l"
+      l=${p##*/}; l=${l%.plist}; [ -n "$w" ] && : > "$FAKE_DIS/$l"
+      grep -qx "$l" "$FAKE_STUCK" 2>/dev/null || { [ -z "$w" ] && system "$l"; } || rm -f "$FAKE_LOADED/$l"
     done ;;
   load)
-    shift 3
+    shift 2; w=; [ "$1" = -w ] && { w=1; shift; }
     for p in "$@"; do
-      l=${p##*/}; l=${l%.plist}; rm -f "$FAKE_DIS/$l"
-      grep -qx "$l" "$FAKE_NOLOAD" 2>/dev/null || : > "$FAKE_LOADED/$l"
-    done ;;
+      l=${p##*/}; l=${l%.plist}; [ -n "$w" ] && rm -f "$FAKE_DIS/$l"
+      [ -e "$FAKE_DIS/$l" ] || system "$l" || grep -qx "$l" "$FAKE_NOLOAD" 2>/dev/null || : > "$FAKE_LOADED/$l"
+    done
+    [ -d "$FAKE_DATA/Library/simslim" ] && : > "$FAKE_DATA/Library/simslim/ready" ;;
   enable) l=${3#system/}; rm -f "$FAKE_DIS/$l" ;;
   bootstrap)
     l=${4##*/}; l=${l%.plist}

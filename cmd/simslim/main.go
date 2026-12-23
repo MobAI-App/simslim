@@ -1164,6 +1164,7 @@ COMMANDS
                        service that is not running can take several seconds
       --idle dur       Stop a service once no app has used it for this long
                        (default 30s; 0 never stops it)
+      --no-reboot      Swap the services of a booted simulator without a reboot
       --profile, --except, --keep
                        Choose the slimmed services, as for ` + "`on`" + `
       --preserve-boot-state
