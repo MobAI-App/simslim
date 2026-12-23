@@ -82,7 +82,7 @@ func TestLaunchdJobPlistsMatchesTheLabelInside(t *testing.T) {
 // lifts each override and loads the job, `enable` lifts one override, and
 // `bootstrap` loads one job unless it is still disabled; labels listed in
 // $FAKE_NOLOAD never load in this boot session. FAKE_STATE overrides the
-// device state the listing reports. While $FAKE_TEARDOWN holds a positive
+// device state the listing reports, and FAKE_DATA its data directory. While $FAKE_TEARDOWN holds a positive
 // count, each spawn uses one up and fails with launchd_sim's error 124, the
 // way a simulator answers while its boot session starts or tears down.
 // FAKE_SPAWN_ERROR makes every spawn fail with another error, and FAKE_HANG
@@ -93,7 +93,7 @@ const fakeBatchXcrun = `#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_LOG"
 case "$1 $2 $3" in
   "simctl list runtimes") printf '{"runtimes":[{"identifier":"com.apple.CoreSimulator.SimRuntime.%s","runtimeRoot":"%s"}]}\n' "$FAKE_RUNTIME" "$FAKE_ROOT"; exit 0 ;;
-  "simctl list devices")  printf '{"devices":{"com.apple.CoreSimulator.SimRuntime.%s":[{"udid":"%s","name":"Batch","state":"%s","isAvailable":true,"dataPath":"/tmp/batch"}]}}\n' "$FAKE_RUNTIME" "$FAKE_UDID" "${FAKE_STATE:-Booted}"; exit 0 ;;
+  "simctl list devices")  printf '{"devices":{"com.apple.CoreSimulator.SimRuntime.%s":[{"udid":"%s","name":"Batch","state":"%s","isAvailable":true,"dataPath":"%s"}]}}\n' "$FAKE_RUNTIME" "$FAKE_UDID" "${FAKE_STATE:-Booted}" "${FAKE_DATA:-/tmp/batch}"; exit 0 ;;
 esac
 case "$1 $2" in
   "simctl boot"|"simctl bootstatus") exit 0 ;;
