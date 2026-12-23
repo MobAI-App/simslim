@@ -130,6 +130,7 @@ simslim top              # live fleet monitor; enter a sim for per-daemon RAM/CP
 simslim size <udid>      # total allocated simulator size
 simslim disk-plan <udid> # measure reclaimable data; read-only
 simslim disk-clean --categories caches,logs --confirm <udid>
+simslim create "iPhone 17 Pro"   # newest runtime that supports it; --runtime, --name
 simslim clone <udid> <name>
 simslim repair-clone <source-udid> <clone-udid>
 simslim rename <udid> <name>
@@ -632,8 +633,9 @@ The package never writes to stdout — it returns values and reports progress
 through the `simslim.Reporter` callback you pass in. `simslim.Categories`,
 `simslim.Features`, and `simslim.SlimmableSet()` expose the same allowlist the
 CLI uses; `simslim.EnableServices`, `simslim.DisableServices`, and
-`simslim.SaveServices` back `enable`, `disable`, and `--save`. macOS only,
-since everything runs through `xcrun simctl`.
+`simslim.SaveServices` back `enable`, `disable`, and `--save`.
+`simslim.CreateDevice` backs `create`. macOS only, since everything runs
+through `xcrun simctl`.
 
 ## How it works
 

@@ -1,12 +1,14 @@
 package simslim
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os/exec"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -672,4 +674,102 @@ func loadedLabels(ctx context.Context, set, udid string) (map[string]bool, error
 		return nil, err
 	}
 	return parseLaunchctlList(string(out)), nil
+}
+
+// CreateDevice creates a simulator of deviceType, a device type name such as
+// "iPhone 17 Pro" or its identifier, in the default device set, and returns
+// its UDID and runtime. An empty runtime picks the newest available runtime
+// that supports the device type. The newest installed runtime may not: one
+// bundled for a new device supports only that device. An empty name is the
+// device type.
+func CreateDevice(ctx context.Context, deviceType, runtime, name string) (udid, runtimeID string, err error) {
+	deviceType = strings.TrimSpace(deviceType)
+	if deviceType == "" {
+		return "", "", fmt.Errorf("name a device type (see `xcrun simctl list devicetypes`)")
+	}
+	if name == "" {
+		name = deviceType
+	}
+	if name, err = NormalizeSimulatorName(name); err != nil {
+		return "", "", err
+	}
+	runtimeID = runtime
+	if runtimeID == "" {
+		out, err := exec.CommandContext(ctx, "xcrun", "simctl", "list", "runtimes", "-j").Output()
+		if err != nil {
+			return "", "", listError(err)
+		}
+		if runtimeID, err = newestRuntimeFor(out, deviceType); err != nil {
+			return "", "", err
+		}
+	}
+	var stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, "xcrun", simctlArgs("", "create", name, deviceType, runtimeID)...)
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", "", fmt.Errorf("simctl create: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	udid = strings.TrimSpace(string(out))
+	if len(udid) != 36 {
+		return "", "", fmt.Errorf("simctl create returned an invalid UDID %q", udid)
+	}
+	return udid, runtimeID, nil
+}
+
+// newestRuntimeFor picks, from `simctl list runtimes -j`, the newest available
+// runtime that lists deviceType among its supported device types.
+func newestRuntimeFor(listJSON []byte, deviceType string) (string, error) {
+	var list struct {
+		Runtimes []struct {
+			Identifier     string `json:"identifier"`
+			Version        string `json:"version"`
+			IsAvailable    bool   `json:"isAvailable"`
+			SupportedTypes []struct {
+				Name       string `json:"name"`
+				Identifier string `json:"identifier"`
+			} `json:"supportedDeviceTypes"`
+		} `json:"runtimes"`
+	}
+	if err := json.Unmarshal(listJSON, &list); err != nil {
+		return "", fmt.Errorf("parse simctl list runtimes: %w", err)
+	}
+	best, bestVersion, available := "", "", false
+	for _, rt := range list.Runtimes {
+		if !rt.IsAvailable {
+			continue
+		}
+		available = true
+		for _, t := range rt.SupportedTypes {
+			if (strings.EqualFold(t.Name, deviceType) || t.Identifier == deviceType) && (best == "" || versionLess(bestVersion, rt.Version)) {
+				best, bestVersion = rt.Identifier, rt.Version
+				break
+			}
+		}
+	}
+	if !available {
+		return "", fmt.Errorf("no simulator runtime is installed; add one in Xcode > Settings > Components")
+	}
+	if best == "" {
+		return "", fmt.Errorf("no installed runtime supports %q; `xcrun simctl list devicetypes` names the device types", deviceType)
+	}
+	return best, nil
+}
+
+// versionLess compares dotted versions such as 18.6 and 27.0.1 numerically.
+func versionLess(a, b string) bool {
+	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < len(pa) || i < len(pb); i++ {
+		var x, y int
+		if i < len(pa) {
+			x, _ = strconv.Atoi(pa[i])
+		}
+		if i < len(pb) {
+			y, _ = strconv.Atoi(pb[i])
+		}
+		if x != y {
+			return x < y
+		}
+	}
+	return false
 }

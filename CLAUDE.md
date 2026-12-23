@@ -67,6 +67,8 @@ testable capability needs. `doctor` reads a booted simulator's disabled labels
 and reports any required feature whose daemons are down, exiting non-zero — a CI
 preflight. `features_test.go` asserts every feature label is managed, including
 required services that earlier versions could have disabled.
+`CreateDevice` (`create`) picks the newest available runtime that lists the device type in its
+`supportedDeviceTypes`, since the newest installed runtime can be one bundled for a single new device.
 `slim.go`'s `ensure()` rejects a non-empty slim profile on runtimes older than
 iOS/tvOS 18.5, watchOS 11.5, or visionOS 2.5 before booting or mutating the device, then reads the currently disabled
 labels, computes a `delta` against the desired set, and applies the changes with

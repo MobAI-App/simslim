@@ -87,6 +87,7 @@ type SimulatorMutationOutput struct {
 	UDID       string `json:"udid"`
 	Name       string `json:"name,omitempty"`
 	SourceUDID string `json:"sourceUdid,omitempty"`
+	Runtime    string `json:"runtime,omitempty"` // create: the runtime the simulator runs
 }
 
 // DoctorOutput reports whether each required feature survives the device's
