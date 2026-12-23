@@ -1,8 +1,6 @@
 package simslim
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -81,10 +79,9 @@ func readSlimProfile(path string) (sp SlimProfile, exists bool, err error) {
 	if err != nil {
 		return SlimProfile{}, false, fmt.Errorf("read profile %s: %w", path, err)
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&sp); err != nil {
-		return SlimProfile{}, false, parseProfileError(path, err)
+	sp, err = decodeSlimProfile(path, data)
+	if err != nil {
+		return SlimProfile{}, false, err
 	}
 	if _, err := sp.resolve(path); err != nil {
 		return SlimProfile{}, false, err
