@@ -193,7 +193,7 @@ disabled; `withoutAutoOpen` drops them, so plain slim keeps them enabled as the 
 An open job must have `EnablePressuredExit`: launchd never stops a job without it, so plain slim leaves
 it up, and some (VoiceOver, kbd) work with no request to show for it. `autoKept` (the forbidden labels
 except `nanotimekitcompaniond`, plus `nsurlsessiond`, whose idle exit would cut a suspended app's
-background download) and jobs the runtime disables itself
+background download) and jobs the runtime disables itself, in its overrides or in the job's own plist (`plistDisabled`),
 are never replaced. `readJobs` skips a label with more than one plist (launchd picks one by OS variant). A `MultipleInstances`
 job (`GSSCred`) stays as it is too: it crashes with the library loaded. After boot
 `checkAuto` reads the disables back, scans the launchd.log written since the boot for replacement
