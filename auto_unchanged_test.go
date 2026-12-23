@@ -145,3 +145,47 @@ func TestAutoInstalledNoticesEveryDifference(t *testing.T) {
 		})
 	}
 }
+
+func TestEnableAutoNoRebootSwapsTheJobsLive(t *testing.T) {
+	f, s := stockFake(t)
+	t.Setenv("FAKE_SYSTEM", "*com.example.open")
+	res, err := EnableAutoNoReboot(context.Background(), "default", f.udid, Profile{}, DefaultAutoIdle, nil)
+	if err != nil || !res.Changed || res.Slimmed != 1 || res.OnDemand != 1 {
+		t.Fatalf("EnableAutoNoReboot = %+v, %v; want changed with one slimmed and one on demand", res, err)
+	}
+	f.assertStopped(t, []string{"com.apple.cloudd", "com.example.open"})
+	f.assertEnabled(t, s.state.Jobs, s.state.Jobs...)
+	for _, call := range xcrunCalls(t, f.log) {
+		if strings.Contains(call, "shutdown") {
+			t.Errorf("unexpected call %q", call)
+		}
+	}
+	if res, err = EnableAutoNoReboot(context.Background(), "default", f.udid, Profile{}, DefaultAutoIdle, nil); err != nil || res.Changed {
+		t.Errorf("a second run = %+v, %v; want unchanged", res, err)
+	}
+	if _, err = EnableAutoNoReboot(context.Background(), "default", f.udid, Profile{}, time.Minute, nil); err == nil || !strings.Contains(err.Error(), "without --no-reboot") {
+		t.Errorf("another idle time: err = %v, want a refusal", err)
+	}
+}
+
+func TestEnableAutoNoRebootGoesBackToPlainSlim(t *testing.T) {
+	f, s := stockFake(t)
+	t.Setenv("FAKE_SYSTEM", "*com.example.open")
+	if err := os.WriteFile(f.noload, []byte(s.state.Jobs[0]+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := EnableAutoNoReboot(context.Background(), "default", f.udid, Profile{}, DefaultAutoIdle, nil)
+	if err == nil || !strings.Contains(err.Error(), "plainly slim instead") {
+		t.Fatalf("err = %v, want the plain slim fallback", err)
+	}
+	f.assertStopped(t, []string{"com.apple.cloudd"})
+	f.assertEnabled(t, []string{"com.example.open"}, "com.example.open")
+	if AutoEnabled(s.d) {
+		t.Error("auto's files are still on the device")
+	}
+	for _, l := range s.state.Jobs {
+		if _, err := os.Stat(filepath.Join(f.loaded, l)); err == nil {
+			t.Errorf("%s is still loaded", l)
+		}
+	}
+}

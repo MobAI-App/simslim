@@ -183,7 +183,7 @@ func TestReadJobsAndEncodePlistRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	jobs := readJobs(context.Background(), root)
+	jobs, _ := readJobs(context.Background(), root)
 	if len(jobs) != 1 || !reflect.DeepEqual(jobs["com.example.d"], want) {
 		t.Errorf("readJobs = %v, want only %v", jobs, want)
 	}

@@ -78,6 +78,7 @@ func newApp() *cli.Command {
 			&cli.StringFlag{Name: "except", Usage: "comma-separated category IDs to leave fully enabled (see `simslim profiles`)"},
 			&cli.StringFlag{Name: "keep", Usage: "comma-separated launchd labels to keep running"},
 			&cli.DurationFlag{Name: "idle", Usage: "stop a service once no app has used it for this long (0 never stops it)", Value: simslim.DefaultAutoIdle},
+			&cli.BoolFlag{Name: "no-reboot", Usage: "swap the services in the current boot session of a booted simulator, without a reboot"},
 			preserveBootStateFlag("return an initially shutdown simulator to shutdown after reconfiguration"),
 		}, Action: cmdAuto, Commands: []*cli.Command{
 			{Name: "off", Flags: []cli.Flag{jsonFlag()}, Action: cmdAutoOff},

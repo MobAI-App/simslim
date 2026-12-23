@@ -39,7 +39,11 @@ func cmdAuto(ctx context.Context, cmd *cli.Command) error {
 	warnMissingDyldCache(ctx, device)
 	tctx, cancel := context.WithTimeout(ctx, simslim.BootTimeout)
 	defer cancel()
-	res, operationErr := simslim.EnableAuto(tctx, device.Set, udid, p, idle, report)
+	enable := simslim.EnableAuto
+	if cmd.Bool("no-reboot") {
+		enable = simslim.EnableAutoNoReboot
+	}
+	res, operationErr := enable(tctx, device.Set, udid, p, idle, report)
 	if err := restoreShutdown(ctx, cmd, device, operationErr); err != nil {
 		return err
 	}
