@@ -49,6 +49,11 @@ func newApp() *cli.Command {
 			&cli.BoolFlag{Name: "confirm", Usage: "confirm permanent deletion"},
 			preserveBootStateFlag("reboot a simulator that was booted before cleanup"),
 		}, Action: cmdDiskClean},
+		{Name: "create", Flags: []cli.Flag{
+			jsonFlag(),
+			&cli.StringFlag{Name: "runtime", Usage: "runtime identifier (default: the newest installed runtime that supports the device type)"},
+			&cli.StringFlag{Name: "name", Usage: "simulator name (default: the device type)"},
+		}, Action: cmdCreate},
 		{Name: "clone", Flags: []cli.Flag{jsonFlag()}, Action: cmdClone},
 		{Name: "repair-clone", Flags: []cli.Flag{jsonFlag()}, Action: cmdRepairClone},
 		{Name: "rename", Flags: []cli.Flag{jsonFlag()}, Action: cmdRename},

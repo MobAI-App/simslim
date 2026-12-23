@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/mattn/go-isatty"
 	"github.com/mobai-app/simslim"
@@ -555,6 +556,30 @@ func cmdDiskClean(ctx context.Context, cmd *cli.Command) error {
 		return writeJSON(result)
 	}
 	fmt.Printf("Cleaned %s and reclaimed %s. Generated contents stay deleted; on-demand assets may download again when needed.\n", udid, humanBytes(result.ReclaimedBytes))
+	return nil
+}
+
+func cmdCreate(ctx context.Context, cmd *cli.Command) error {
+	jsonOutput := cmd.Bool("json")
+	args := cmd.Args().Slice()
+	if len(args) != 1 {
+		return fmt.Errorf("create expects one device type, such as \"iPhone 17 Pro\" (see `xcrun simctl list devicetypes`)")
+	}
+	tctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	udid, runtimeID, err := simslim.CreateDevice(tctx, args[0], cmd.String("runtime"), cmd.String("name"))
+	if err != nil {
+		return err
+	}
+	name := cmd.String("name")
+	if name == "" {
+		name = strings.TrimSpace(args[0])
+	}
+	result := simslim.SimulatorMutationOutput{Action: "create", UDID: udid, Name: name, Runtime: runtimeID}
+	if jsonOutput {
+		return writeJSON(result)
+	}
+	fmt.Printf("Created %q (%s) on %s.\n", name, udid, runtimeID)
 	return nil
 }
 
@@ -1204,6 +1229,10 @@ COMMANDS
       --confirm        Required acknowledgement of permanent deletion
       --preserve-boot-state
                        Reboot a simulator that was booted before cleanup
+  create <device type> Create a simulator, such as "iPhone 17 Pro"
+      --runtime id     Runtime identifier (default: the newest installed runtime
+                       that supports the device type)
+      --name name      Simulator name (default: the device type)
   clone <udid> <name>  Clone apps, data, settings, and the service profile
   repair-clone <source-udid> <clone-udid>
                        Repair source-bound state in an existing clone
