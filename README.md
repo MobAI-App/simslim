@@ -427,6 +427,8 @@ What to expect:
   caches it in `~/Library/Caches/simslim/auto/`.
 - `on` and `off` take on-demand services off first. `enable` and `disable`
   refuse a simulator that uses them, and `watch` leaves it alone.
+- Running `auto` again with the same settings changes nothing and does not
+  restart the simulator; one that is off is only booted.
 - `simslim clone` keeps on-demand services on the clone, with the source's
   profile and idle time; if they do not come up on the clone, it is plainly
   slim instead. A clone made with `xcrun simctl clone` (as Xcode's parallel

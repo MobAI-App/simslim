@@ -198,7 +198,9 @@ are never replaced. `readJobs` skips a label with more than one plist (launchd p
 job (`GSSCred`) stays as it is too: it crashes with the library loaded. After boot
 `checkAuto` reads the disables back, scans the launchd.log written since the boot for replacement
 jobs launchd refused, and waits for the library's `ready` file; if any fails the device falls back
-to plain slim. `enable`/`disable` refuse an auto
+to plain slim. Before touching anything `autoSetup.installed` compares the device with what `EnableAuto`
+would write (library, jobs, state, overrides and, when booted, the loaded jobs), and an identical one is
+never restarted; anything it cannot confirm counts as different. `enable`/`disable` refuse an auto
 device and `watch` skips it.
 The library logs to `data/Library/simslim/auto.log` (`<unix time> [<pid>] <job label> <message>`, started
 over past 1 MiB): `started for`, `parked`, `refused`, `kept for`, `idle for … exiting`, and `used by` for
