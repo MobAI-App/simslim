@@ -487,13 +487,20 @@ func planAuto(jobs map[string]map[string]any, desired map[string]bool, stockDisa
 		switch {
 		case desired[label]:
 			plan.slimmed = append(plan.slimmed, autoJob{label: label, job: job, open: autoOpen[label]})
-		case autoKept[label] || stockDisabled(label) || runsAlways(job) || job["EnablePressuredExit"] != true:
+		case autoKept[label] || stockDisabled(label) || plistDisabled(job) || runsAlways(job) || job["EnablePressuredExit"] != true:
 		default:
 			plan.onDemand = append(plan.onDemand, autoJob{label: label, job: job, open: true})
 			plan.open = append(plan.open, label)
 		}
 	}
 	return plan
+}
+
+// plistDisabled reports a job whose own plist disables it, always or by a feature flag: launchd may never load
+// it, and re-enabling it afterwards would start a daemon a stock simulator does not run.
+func plistDisabled(job map[string]any) bool {
+	v, ok := job["Disabled"]
+	return ok && v != false
 }
 
 // runsAlways reports a job launchd keeps running rather than starting on demand, or runs once per client.

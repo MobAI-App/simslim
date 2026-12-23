@@ -32,6 +32,8 @@ func TestPlanAutoPicksSlimmedAndOnDemandJobs(t *testing.T) {
 		"runatload":        job("runatload", map[string]any{"RunAtLoad": true}),
 		"instances":        job("instances", map[string]any{"MultipleInstances": true, "EnablePressuredExit": true}),
 		"keepalive":        job("keepalive", map[string]any{"KeepAlive": map[string]any{"SuccessfulExit": false}}),
+		"flag.disabled":    job("flag.disabled", map[string]any{"EnablePressuredExit": true, "Disabled": map[string]any{"#Then": true}}),
+		"plist.enabled":    job("plist.enabled", map[string]any{"EnablePressuredExit": true, "Disabled": false}),
 		"stock.disabled":   job("stock.disabled", map[string]any{"EnablePressuredExit": true}),
 		"com.apple.sleepd": job("com.apple.sleepd", map[string]any{"EnablePressuredExit": true}),
 	}
@@ -47,7 +49,7 @@ func TestPlanAutoPicksSlimmedAndOnDemandJobs(t *testing.T) {
 	if want := []string{"slimmed"}; !reflect.DeepEqual(slimmed, want) {
 		t.Errorf("slimmed = %v, want %v", slimmed, want)
 	}
-	if want := []string{"keepalive.false", "ondemand"}; !reflect.DeepEqual(onDemand, want) || !reflect.DeepEqual(plan.open, want) {
+	if want := []string{"keepalive.false", "ondemand", "plist.enabled"}; !reflect.DeepEqual(onDemand, want) || !reflect.DeepEqual(plan.open, want) {
 		t.Errorf("onDemand = %v, open = %v, want %v", onDemand, plan.open, want)
 	}
 }
