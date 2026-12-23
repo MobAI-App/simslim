@@ -19,19 +19,35 @@ type SlimProfile struct {
 	Keep        []string `json:"keep,omitempty"`
 }
 
-// loadSlimProfile reads a profile file and resolves it to a validated Profile.
+// LoadSlimProfile reads a profile file and resolves it to a validated Profile.
 func LoadSlimProfile(path string) (Profile, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return Profile{}, fmt.Errorf("read profile %s: %w", path, err)
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	var sp SlimProfile
-	if err := dec.Decode(&sp); err != nil {
-		return Profile{}, parseProfileError(path, err)
+	sp, err := decodeSlimProfile(path, data)
+	if err != nil {
+		return Profile{}, err
 	}
 	return sp.resolve(path)
+}
+
+// A profile is a single JSON object. Ignoring a second value would let
+// --save silently discard part of the file when rewriting it.
+func decodeSlimProfile(path string, data []byte) (SlimProfile, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	var sp *SlimProfile
+	if err := dec.Decode(&sp); err != nil {
+		return SlimProfile{}, parseProfileError(path, err)
+	}
+	if sp == nil {
+		return SlimProfile{}, fmt.Errorf("profile %s must be a JSON object", path)
+	}
+	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
+		return SlimProfile{}, fmt.Errorf("profile %s has trailing data after the JSON object", path)
+	}
+	return *sp, nil
 }
 
 // parseProfileError explains a profile file that does not decode; an empty

@@ -127,10 +127,16 @@ func TestSaveServicesRejectsAnInvalidProfile(t *testing.T) {
 		"unknown field":    `{"exceptt": ["cloud"]}`,
 		"unknown category": `{"except": ["nope"]}`,
 		"not JSON":         `{"except": [`,
+		"second profile":   `{} {"except":["media"]}`,
+		"trailing text":    `{} trailing`,
+		"null":             `null`,
 	} {
 		path := filepath.Join(t.TempDir(), "bad.json")
 		if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
 			t.Fatal(err)
+		}
+		if _, err := LoadSlimProfile(path); err == nil {
+			t.Errorf("%s: LoadSlimProfile accepted %s", name, contents)
 		}
 		if err := SaveServices(path, []string{"cloud"}, nil, true); err == nil {
 			t.Errorf("%s: SaveServices accepted %s", name, contents)
