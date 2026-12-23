@@ -756,6 +756,10 @@ func cmdShutdown(ctx context.Context, cmd *cli.Command) error {
 func cmdOn(ctx context.Context, cmd *cli.Command) error {
 	preserveBootState := cmd.Bool("preserve-boot-state")
 	noReboot := cmd.Bool("no-reboot")
+	noBoot := cmd.Bool("no-boot")
+	if noBoot && (noReboot || preserveBootState) {
+		return fmt.Errorf("--no-boot cannot be combined with --no-reboot or --preserve-boot-state: it never boots the simulator")
+	}
 	if noReboot && preserveBootState {
 		return fmt.Errorf("--no-reboot cannot be combined with --preserve-boot-state: shutting the simulator down discards a no-reboot slim")
 	}
@@ -781,6 +785,9 @@ func cmdOn(ctx context.Context, cmd *cli.Command) error {
 	defer cancel()
 	if noReboot {
 		return onNoReboot(tctx, device, p, report)
+	}
+	if noBoot {
+		return onNoBoot(tctx, device, p, report)
 	}
 	startedShutdown := device.State == "Shutdown"
 	originallyShutdown := preserveBootState && startedShutdown
@@ -818,6 +825,21 @@ func cmdOn(ctx context.Context, cmd *cli.Command) error {
 		} else {
 			fmt.Println("Already slim. Nothing to change.")
 		}
+	}
+	return nil
+}
+
+// onNoBoot is `on --no-boot`: store the profile in a shut-down simulator and
+// leave it off, for a tool that does its own boot.
+func onNoBoot(ctx context.Context, device simslim.Device, p simslim.Profile, report simslim.Reporter) error {
+	changed, err := simslim.EnableSlimNoBoot(ctx, device.Set, device.UDID, p, report)
+	if err != nil {
+		return err
+	}
+	if changed {
+		fmt.Println("Done. The simulator is still shut down; its next boot comes up slim. `simslim verify` confirms it once booted.")
+	} else {
+		fmt.Println("Already configured. The simulator is still shut down.")
 	}
 	return nil
 }
@@ -1101,6 +1123,10 @@ COMMANDS
                        reboot. Works on every runtime, including iOS 17.x and
                        18.3, where it is the only way to slim; there the state
                        is gone at the next reboot
+      --no-boot        Configure a shutdown simulator and leave it off, for a
+                       tool that boots it itself; ` + "`verify`" + ` after that boot
+                       confirms it. Needs iOS/tvOS 18.5, watchOS 11.5, or
+                       visionOS 2.5 or newer
       --preserve-boot-state
                        Return an initially shutdown simulator to shutdown
   off <udid>           Restore a simulator to stock (re-enable + reboot)

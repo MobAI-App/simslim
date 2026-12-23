@@ -228,6 +228,37 @@ func EnableSlim(ctx context.Context, set, udid string, p Profile, report Reporte
 	return ensure(ctx, set, udid, p.Desired(), report)
 }
 
+// EnableSlimNoBoot writes the profile into a shut-down device's launchd store
+// and leaves the device off, for a caller that boots it itself: its next boot
+// comes up slim. Nothing is read back, because only a booted device can say
+// whether it honoured the store; VerifyProfile answers that after the boot.
+func EnableSlimNoBoot(ctx context.Context, set, udid string, p Profile, report Reporter) (changed bool, err error) {
+	d, err := FindDevice(ctx, udid, set)
+	if err != nil {
+		return false, err
+	}
+	if !d.SupportsPersistentOverrides() {
+		return false, fmt.Errorf("%s runtime cannot persist launchd disable overrides, so it cannot be slimmed before it boots; simslim requires %s %s or newer", d.RuntimeName(), d.PlatformName(), d.minimumPersistentVersion())
+	}
+	// launchd_sim reads the store only when it starts, and rewrites it while it runs.
+	if d.State != "Shutdown" {
+		return false, fmt.Errorf("simulator must be shut down to be slimmed without a boot (it is %s)", d.State)
+	}
+	if AutoEnabled(d) {
+		return false, ErrAutoEnabled
+	}
+	current, err := readDisabledStore(udid)
+	if err != nil {
+		return false, err
+	}
+	toDisable, toEnable := delta(current, p.DesiredForDevice(d), managedSet())
+	if len(toDisable) == 0 && len(toEnable) == 0 {
+		return false, nil
+	}
+	report.report(fmt.Sprintf("Reconfiguring %d background services while the simulator is off...", len(toDisable)+len(toEnable)))
+	return true, writeDisabledStore(udid, toDisable, toEnable)
+}
+
 // EnableSlimNoReboot slims the running boot session without a reboot: each
 // daemon the profile disables is booted out of launchd, and the disable
 // override keeps launchd from respawning it. It works on every runtime, but on
