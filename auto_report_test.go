@@ -34,7 +34,15 @@ func TestParseAutoLogLine(t *testing.T) {
 			t.Errorf("%q: got %+v, %v", c.line, e, ok)
 		}
 	}
-	for _, bad := range []string{"", "garbage", "100 [7] com.apple.x started for y", "100 [7] dev.simslim.auto.x something else"} {
+	for _, bad := range []string{
+		"",
+		"garbage",
+		"100 [7] com.apple.x started for y",
+		"100 [7] dev.simslim.auto.x something else",
+		"100 [7] dev.simslim.auto.com.apple.apsd idle for ",
+		"100 [7] dev.simslim.auto.com.apple.apsd idle for   ",
+		"100 [7] dev.simslim.auto.com.apple.apsd idle for abc",
+	} {
 		if _, ok := parseAutoLogLine(bad); ok {
 			t.Errorf("%q parsed", bad)
 		}
@@ -128,5 +136,23 @@ func TestRunningLabels(t *testing.T) {
 	out := "PID\tStatus\tLabel\n12\t0\tdev.simslim.auto.com.apple.geod\n-\t0\tdev.simslim.auto.com.apple.apsd\n"
 	if got := runningLabels(out); !reflect.DeepEqual(got, map[string]bool{"dev.simslim.auto.com.apple.geod": true}) {
 		t.Errorf("got %v", got)
+	}
+}
+
+func TestBuildAutoReportExceptIncludesUsedSlimmedServices(t *testing.T) {
+	entries := []autoLogEntry{
+		// com.apple.swcd runs open under auto (logs "used by", never "started for") while remaining slimmed.
+		{at: time.Unix(100, 0), pid: 2, label: "com.apple.swcd", kind: "used", client: reportApp},
+		// com.apple.apsd started before since, then used within the window.
+		{at: time.Unix(50, 0), pid: 3, label: "com.apple.apsd", kind: "started", client: reportApp},
+		{at: time.Unix(105, 0), pid: 3, label: "com.apple.apsd", kind: "used", client: reportApp},
+		// com.apple.geod is open/not-slimmed (listed in st.Disabled), so it must not be added to Except.
+		{at: time.Unix(110, 0), pid: 4, label: "com.apple.geod", kind: "used", client: reportApp},
+	}
+	st := autoState{IdleSeconds: 30, Disabled: []string{"com.apple.geod"}}
+	rep := buildAutoReport(entries, st, time.Unix(60, 0), nil)
+	want := exceptFor([]string{"com.apple.swcd", "com.apple.apsd"}, labelCategories())
+	if !reflect.DeepEqual(rep.Except, want) {
+		t.Errorf("Except = %v, want %v", rep.Except, want)
 	}
 }

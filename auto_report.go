@@ -101,8 +101,15 @@ func parseAutoLogLine(line string) (autoLogEntry, bool) {
 	case strings.HasPrefix(msg, "kept for "):
 		e.kind, e.client = "kept", strings.TrimPrefix(msg, "kept for ")
 	case strings.HasPrefix(msg, "idle for "):
-		e.kind = "idle"
-		e.idle, _ = strconv.Atoi(strings.Fields(strings.TrimPrefix(msg, "idle for "))[0])
+		fields := strings.Fields(strings.TrimPrefix(msg, "idle for "))
+		if len(fields) == 0 {
+			return e, false
+		}
+		sec, err := strconv.Atoi(fields[0])
+		if err != nil {
+			return e, false
+		}
+		e.kind, e.idle = "idle", sec
 	default:
 		return e, false
 	}
@@ -169,7 +176,7 @@ func buildAutoReport(entries []autoLogEntry, st autoState, since time.Time, runn
 		if !a.last.IsZero() {
 			a.svc.LastUsed = a.last.Format(time.RFC3339)
 		}
-		if a.svc.Slimmed && len(a.svc.StartedFor) > 0 {
+		if a.svc.Slimmed && (len(a.svc.StartedFor) > 0 || len(a.svc.UsedBy) > 0) {
 			started = append(started, l)
 		}
 		rep.Services = append(rep.Services, a.svc)
