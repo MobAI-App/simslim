@@ -31,7 +31,13 @@ func EnableServices(ctx context.Context, udid string, ids []string, save string,
 	if err != nil {
 		return ServicesOutput{}, err
 	}
-	out := ServicesOutput{Action: "enable", UDID: d.UDID, Live: d.State == "Booted", Labels: []string{}}
+	out := ServicesOutput{Action: "enable", UDID: d.UDID, Live: d.State == "Booted", Labels: []string{}, Auto: AutoEnabled(d)}
+	if out.Auto {
+		running, notStarted, err := startAutoServices(ctx, d, sortedKeys(coveredLabels(categories, labels)), report)
+		out.Labels, out.NotStarted = append(out.Labels, running...), notStarted
+		sort.Strings(out.Labels)
+		return out, err
+	}
 	if out.Live {
 		out.Labels = sortedKeys(coveredLabels(categories, labels))
 		report.report(fmt.Sprintf("Starting %d background services without a reboot...", len(out.Labels)))
@@ -71,7 +77,10 @@ func DisableServices(ctx context.Context, udid string, ids []string, save string
 	if err != nil {
 		return ServicesOutput{}, err
 	}
-	out := ServicesOutput{Action: "disable", UDID: d.UDID, Live: d.State == "Booted", Labels: []string{}}
+	out := ServicesOutput{Action: "disable", UDID: d.UDID, Live: d.State == "Booted", Labels: []string{}, Auto: AutoEnabled(d)}
+	if out.Auto {
+		return out, stopNamedAuto(ctx, d, &out, categories, labels, report)
+	}
 	if out.Live {
 		if err := stopNamed(ctx, d, &out, categories, labels, report); err != nil {
 			return out, unsaved(err, save)
@@ -182,7 +191,13 @@ func serviceTarget(ctx context.Context, udid, save string) (Device, error) {
 		return Device{}, err
 	}
 	if AutoEnabled(d) {
-		return Device{}, ErrAutoEnabled
+		if save != "" {
+			return Device{}, errAutoSave
+		}
+		if d.State != "Booted" {
+			return Device{}, fmt.Errorf("simulator %s is not booted (it is %s): its services start on demand, and enable and disable change them in the running simulator only", d.UDID, d.State)
+		}
+		return d, nil
 	}
 	if d.State != "Booted" && save == "" {
 		return Device{}, fmt.Errorf("simulator %s is not booted (it is %s): enable and disable change a running simulator only; pass --save <profile.json> to record the change, then apply it with `simslim on %s --profile <profile.json>`", d.UDID, d.State, d.UDID)

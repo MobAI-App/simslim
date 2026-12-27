@@ -426,15 +426,29 @@ What to expect:
   `BGTaskScheduler` tasks, stock or slim.)
 - The first `auto` compiles a small library with Xcode's iOS simulator SDK and
   caches it in `~/Library/Caches/simslim/auto/`.
-- `on` and `off` take on-demand services off first. `enable` and `disable`
-  refuse a simulator that uses them, and `watch` leaves it alone.
+- `on` and `off` take on-demand services off first, and `watch` leaves a
+  simulator that uses them alone.
+- `simslim enable <udid> photos` runs a category's services for everyone,
+  built-in apps included, until the next boot: each on-demand job is swapped for
+  the runtime's own, with no idle stop, in a few seconds and without a reboot.
+  `simslim disable <udid> photos`, a reboot, or `auto` again with the same
+  settings puts them back on demand. The disable overrides stay set throughout,
+  so a reboot never starts a service twice. A service that does not come up is
+  an error and is left on demand. A built-in app already waiting on a refused
+  service does not recover; open it again after `enable`. A service started
+  this way that asks another category's slimmed service is refused, as under
+  `auto`: Calendar's `calaccessd` asks search and widgets, for one. Enable that
+  category too if a feature needs it. `--save` does not apply: pass the
+  categories to `auto --except` to keep them running. Measured on iOS 27.3: 5
+  seconds for a category, about 20 for all 16.
 - `--no-reboot` swaps the services of a booted simulator in the running boot
   session, which takes about 30 seconds; apps and the Home Screen stay up, but a
   running app loses its open connections to the services that are swapped. If it
   does not work, the simulator is plainly slim instead. Other settings on a
   simulator that already uses `auto` need the reboot.
-- Running `auto` again with the same settings changes nothing and does not
-  restart the simulator; one that is off is only booted.
+- Running `auto` again with the same settings does not restart the simulator;
+  it only puts back on demand what `enable` started, and one that is off is
+  only booted.
 - `simslim clone` keeps on-demand services on the clone, with the source's
   profile and idle time; if they do not come up on the clone, it is plainly
   slim instead. A clone made with `xcrun simctl clone` (as Xcode's parallel

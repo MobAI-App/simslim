@@ -28,6 +28,7 @@ type ServicesOutput struct {
 	NotStarted   []string `json:"notStarted,omitempty"`   // enable: re-enabled, but launchd starts them only at the next boot
 	StillEnabled []string `json:"stillEnabled,omitempty"` // disable: kept running for another fully enabled category or the platform
 	Saved        string   `json:"saved,omitempty"`        // the profile file --save created or updated
+	Auto         bool     `json:"auto,omitempty"`         // services start on demand: the change lasts until the next boot
 }
 
 // AutoResult is returned by `auto` and `auto off`.

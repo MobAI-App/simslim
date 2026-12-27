@@ -144,7 +144,9 @@ func EnableAuto(ctx context.Context, set, udid string, p Profile, idle time.Dura
 	same := s.installed(ctx)
 	res.Slimmed, res.OnDemand = len(s.plan.slimmed), len(s.plan.onDemand)
 	if same && d.State == "Booted" {
-		return res, nil
+		n, err := s.backOnDemand(ctx, report)
+		res.Changed = n > 0
+		return res, err
 	}
 	if same {
 		os.Remove(filepath.Join(autoDir(d), "ready")) // checkAuto waits for this boot's
@@ -200,7 +202,9 @@ func EnableAutoNoReboot(ctx context.Context, set, udid string, p Profile, idle t
 	same := s.installed(ctx)
 	res.Slimmed, res.OnDemand = len(s.plan.slimmed), len(s.plan.onDemand)
 	if same {
-		return res, nil
+		n, err := s.backOnDemand(ctx, report)
+		res.Changed = n > 0
+		return res, err
 	}
 	if AutoEnabled(d) {
 		return res, errors.New("this simulator already has on-demand services with other settings, which only a reboot can change; run `simslim auto` without --no-reboot")
@@ -764,7 +768,7 @@ func refusedAutoJobs(udid string, from int64) []string {
 	return refused
 }
 
-// ErrAutoEnabled is returned by live changes to a simulator whose services start on demand.
+// ErrAutoEnabled is returned by slimming without a boot or a reboot on a simulator whose services start on demand.
 var ErrAutoEnabled = errors.New("services on this simulator start on demand (`simslim auto`); run `simslim auto off` first")
 
 // autoJob is one runtime job auto replaces.

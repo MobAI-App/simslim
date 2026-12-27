@@ -139,7 +139,14 @@ Everything is read back; a label that loads only at the next boot is reported in
 with another category whose labels are all enabled right now
 (`enabledNeighbours`), and reports it in `stillEnabled`; a label named on its
 own is always stopped. A simulator that is not booted is an error unless
-`--save` is given. `profile_save.go`'s `SaveServices` (`--save <file>`) adds or
+`--save` is given. On an `auto` simulator `auto_live.go` takes over: enable
+unloads each label's `dev.simslim.auto.*` job, lifts the override, loads the
+runtime's job and sets the override again (always, even after a failure or a
+cancel, or the next boot would load both jobs), so the change lasts one boot and
+auto's files never change; a label that does not come up gets its on-demand job
+back and fails the command. disable stops the originals and reloads those jobs,
+and `auto` with the same settings does the same (`backOnDemand`). `--save` is
+refused there. `profile_save.go`'s `SaveServices` (`--save <file>`) adds or
 removes categories in a profile file's `except` and labels in its `keep`,
 keeping order and other fields, skipping duplicates, starting a missing file
 from the default (empty) profile, and writing atomically; the file is validated

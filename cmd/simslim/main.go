@@ -986,6 +986,13 @@ func cmdEnable(ctx context.Context, cmd *cli.Command) error {
 	if jsonOutput {
 		return writeJSON(out)
 	}
+	if out.Auto {
+		fmt.Printf("%d services run on %s for every client until the next boot; `simslim disable` puts them back on demand sooner.\n", len(out.Labels), udid)
+		if len(out.NotStarted) > 0 {
+			fmt.Printf("  launchd does not load %d of them on this simulator: %s\n", len(out.NotStarted), strings.Join(out.NotStarted, ", "))
+		}
+		return nil
+	}
 	if out.Live {
 		fmt.Printf("Enabled %d services on %s without a reboot.\n", len(out.Labels), udid)
 	}
@@ -1013,6 +1020,17 @@ func cmdDisable(ctx context.Context, cmd *cli.Command) error {
 	}
 	if jsonOutput {
 		return writeJSON(out)
+	}
+	if out.Auto {
+		if len(out.Labels) == 0 {
+			fmt.Printf("Nothing to put back on demand on %s.\n", udid)
+		} else {
+			fmt.Printf("%d services on %s start on demand again.\n", len(out.Labels), udid)
+		}
+		if len(out.StillEnabled) > 0 {
+			fmt.Printf("  %d keep running for another category enabled the same way: %s\n", len(out.StillEnabled), strings.Join(out.StillEnabled, ", "))
+		}
+		return nil
 	}
 	switch {
 	case !out.Live:
@@ -1178,7 +1196,9 @@ COMMANDS
                        simulator now, without a reboot. IDs are category IDs
                        or launchd labels, comma- or space-separated. Like
                        ` + "`on --no-reboot`" + `, it lasts until the next ` + "`on`" + ` or ` + "`watch`" + `
-                       pass applies its profile again
+                       pass applies its profile again. With services on
+                       demand (` + "`auto`" + `), it runs them for every client until
+                       the next boot
       --save path      Also add them to this profile file ("except" for a
                        category, "keep" for a daemon), creating it from the
                        default profile if needed; on a simulator that is not
@@ -1186,7 +1206,8 @@ COMMANDS
   disable <udid> <ids> Stop categories or daemons on a booted simulator now,
                        without a reboot. A daemon shared with another category
                        that is fully enabled keeps running. To go back to a
-                       profile, run ` + "`on <udid> --no-reboot --profile path`" + `
+                       profile, run ` + "`on <udid> --no-reboot --profile path`" + `.
+                       With services on demand, it puts them back on demand
       --save path      Also remove them from this profile file
   watch                Slim every simulator until Ctrl-C: a shut-down one before
                        it boots (iOS/tvOS 18.5+, watchOS 11.5+, visionOS 2.5+),
