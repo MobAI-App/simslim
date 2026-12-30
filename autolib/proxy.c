@@ -109,12 +109,8 @@ static int widgetPlaced(CFTypeRef v, CFSetRef apps) {
     return 0;
 }
 
-// placedWidget reports whether an installed app's widget is on the Home Screen, read at most every 2 s.
-static int placedWidget(void) {
-    static long checkedAt;
-    static int placed;
-    if (time(0) - checkedAt < 2) return placed;
-    checkedAt = time(0);
+// widgetApps returns the bundle ids of the installed apps that have a widget.
+static CFMutableSetRef widgetApps(void) {
     CFMutableSetRef apps = CFSetCreateMutable(NULL, 0, &kCFTypeSetCallBacks);
     DIR *d = opendir(appsDir);
     for (struct dirent *e; d && (e = readdir(d));) {
@@ -135,10 +131,18 @@ static int placedWidget(void) {
         if (c) closedir(c);
     }
     if (d) closedir(d);
-    CFPropertyListRef icons = CFSetGetCount(apps) ? readPlist(iconState) : NULL;
+    return apps;
+}
+
+// placedWidget reports whether a widget of one of apps is on the Home Screen, read at most every 2 s.
+static int placedWidget(CFSetRef apps) {
+    static long checkedAt;
+    static int placed;
+    if (time(0) - checkedAt < 2) return placed;
+    checkedAt = time(0);
+    CFPropertyListRef icons = readPlist(iconState);
     placed = widgetPlaced(icons, apps);
     if (icons) CFRelease(icons);
-    CFRelease(apps);
     return placed;
 }
 
@@ -189,9 +193,8 @@ int isAppScreen(pid_t pid, const char *path) {
     return 0;
 }
 
-// wantedApp finds what a proxy may be asking this daemon for: a running installed app that uses it (its pid),
-// or, for widgets, an installed app's widget on the Home Screen (-1). 0 when there is neither.
-pid_t wantedApp(char *path, size_t n) {
+// runningApp finds a running installed app that uses this daemon, or 0.
+static pid_t runningApp(char *path, size_t n) {
     static pid_t pids[maxPids];
     static struct { pid_t pid; unsigned long hash; char push; } seen[maxPids];
     static int nseen;
@@ -207,5 +210,17 @@ pid_t wantedApp(char *path, size_t n) {
         if (k == nseen && nseen < maxPids) seen[nseen].pid = pids[i], seen[nseen].hash = h, seen[nseen++].push = (char)push;
         if (push) return pids[i];
     }
-    return widgets && placedWidget() ? -1 : 0;
+    return 0;
+}
+
+// wantedApp finds what a proxy may be asking this daemon for: a running installed app that uses it (its pid),
+// or, for widgets, an installed app's widget on the Home Screen (-1). 0 when there is neither.
+pid_t wantedApp(char *path, size_t n) {
+    if (!widgets) return runningApp(path, n);
+    // Looking through every process is the slow part, so it waits until an installed app has a widget.
+    CFMutableSetRef apps = widgetApps();
+    pid_t pid = CFSetGetCount(apps) ? runningApp(path, n) : 0;
+    if (!pid && CFSetGetCount(apps) && placedWidget(apps)) pid = -1;
+    CFRelease(apps);
+    return pid;
 }

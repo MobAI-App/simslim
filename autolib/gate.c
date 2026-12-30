@@ -18,8 +18,8 @@ kern_return_t bootstrap_check_in(mach_port_t bp, const char *name, mach_port_t *
 // their widgets alone would start hundreds of MB of daemons at boot.
 static const char appMarker[] = "/data/Containers/Bundle/Application/";
 
-enum { maxPorts = 64, maxClients = 32, maxHeld = 64, loopDenies = 20, loopWindow = 10, holdMs = 1000, waitIdleMs = 10000 };
-enum { maxLog = 1 << 20, parkCheckMs = 250 };
+enum { maxPorts = 64, maxClients = 32, maxHeld = 64, maxKept = 64, loopDenies = 20, loopWindow = 10, holdMs = 1000, waitIdleMs = 10000 };
+enum { maxLog = 1 << 20, parkCheckMs = 250, widgetCheckMs = 1000 };
 
 char dir[1024], label[256], myCats[1024], appsDir[1100], iconState[1200], parentPath[4096];
 int idleLimit, open_, handedOver;
@@ -127,13 +127,18 @@ static struct client clients[maxClients];
 static struct held held[maxHeld];
 static int nheld;
 
+// A looping client's XPC connection, kept open: a dropped one looks like a crashed daemon, so it reconnects for ever.
+struct kept { mach_msg_header_t *msg; mach_port_t channel; int proxy; };
+static struct kept kept[maxKept];
+static int nkept;
+
 static long nowMs(void) {
     struct timeval tv;
     gettimeofday(&tv, NULL);
     return tv.tv_sec * 1000L + tv.tv_usec / 1000;
 }
 
-// track counts a refusal for pid within the current loopWindow seconds.
+// track counts a refusal for pid within the current loopWindow seconds; a loop ends once it stays quiet that long.
 static struct client *track(int pid, long now) {
     struct client *c = NULL, *oldest = &clients[0];
     for (int i = 0; i < maxClients; i++) {
@@ -142,7 +147,7 @@ static struct client *track(int pid, long now) {
     }
     if (!c) *(c = oldest) = (struct client){.pid = pid, .windowStart = now};
     if (now - c->windowStart > loopWindow) c->windowStart = now, c->denies = 0;
-    c->denies++;
+    if (++c->denies > loopDenies) c->windowStart = now;
     return c;
 }
 
@@ -159,6 +164,65 @@ static void release(int force) {
         }
     }
     nheld = j;
+}
+
+// channelOf returns the port a client sends its requests to, which the first message of an XPC connection brings.
+static mach_port_t channelOf(mach_msg_header_t *m) {
+    enum { xpcCheckIn = 0x77303074, xpcCheckInNew = 0x77494e74 };
+    if ((m->msgh_id != xpcCheckIn && m->msgh_id != xpcCheckInNew) || !(m->msgh_bits & MACH_MSGH_BITS_COMPLEX)) return MACH_PORT_NULL;
+    mach_msg_body_t *body = (mach_msg_body_t *)(m + 1);
+    mach_msg_port_descriptor_t *d = (mach_msg_port_descriptor_t *)(body + 1);
+    for (mach_msg_size_t i = 0; i < body->msgh_descriptor_count && d[i].type == MACH_MSG_PORT_DESCRIPTOR; i++)
+        if (d[i].disposition == MACH_MSG_TYPE_PORT_RECEIVE) return d[i].name;
+    return MACH_PORT_NULL;
+}
+
+// keep holds on to a refused connection and reports whether it could.
+static int keep(mach_msg_header_t *m, mach_port_t set, int proxy) {
+    mach_port_t channel = nkept < maxKept ? channelOf(m) : MACH_PORT_NULL;
+    if (channel == MACH_PORT_NULL || mach_port_insert_member(mach_task_self(), channel, set) != KERN_SUCCESS) return 0;
+    kept[nkept++] = (struct kept){m, channel, proxy};
+    return 1;
+}
+
+// clientGone reports whether the client has closed a kept connection or exited.
+static int clientGone(mach_port_t channel) {
+    mach_port_status_t st;
+    mach_msg_type_number_t n = MACH_PORT_RECEIVE_STATUS_COUNT;
+    return mach_port_get_attributes(mach_task_self(), channel, MACH_PORT_RECEIVE_STATUS, (mach_port_info_t)&st, &n) != KERN_SUCCESS || !st.mps_srights;
+}
+
+// dropKept closes the kept connections whose clients are gone (all of them with force, so the others reconnect).
+static void dropKept(int force) {
+    int j = 0;
+    for (int i = 0; i < nkept; i++) {
+        if (force || clientGone(kept[i].channel)) {
+            mach_msg_destroy(kept[i].msg);
+            free(kept[i].msg);
+        } else {
+            kept[j++] = kept[i];
+        }
+    }
+    nkept = j;
+}
+
+// failRequests takes the requests off the kept connections; one that wants a reply fails after holdMs, like any looping client's.
+static void failRequests(void) {
+    for (int i = 0; i < nkept; i++) {
+        for (;;) {
+            mach_msg_header_t h = {0};
+            kern_return_t kr = mach_msg(&h, MACH_RCV_MSG | MACH_RCV_LARGE | MACH_RCV_TIMEOUT, 0, sizeof h, kept[i].channel, 0, MACH_PORT_NULL);
+            if (kr != MACH_RCV_TOO_LARGE) break;
+            mach_msg_size_t size = h.msgh_size + MAX_TRAILER_SIZE;
+            mach_msg_header_t *m = malloc(size);
+            if (mach_msg(m, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, size, kept[i].channel, 0, MACH_PORT_NULL) != KERN_SUCCESS) {
+                free(m);
+                break;
+            }
+            if (m->msgh_remote_port != MACH_PORT_NULL && nheld < maxHeld) held[nheld++] = (struct held){m, nowMs() + holdMs};
+            else mach_msg_destroy(m), free(m);
+        }
+    }
 }
 
 // failParked fails each parked proxy request once, after hand-over: the proxy retries in 0.1 s, to the daemon now serving.
@@ -211,11 +275,13 @@ __attribute__((constructor)) static void start(void) {
             names[n++] = t;
         }
     }
-    long lastMsg = nowMs();
+    long lastMsg = nowMs(), widgetCheck = 0;
     mach_msg_header_t *parked[maxHeld];
     int nparked = 0;
     for (;;) {
-        long wait = nparked ? parkCheckMs : waitIdleMs - (nowMs() - lastMsg);
+        int keptProxy = 0;
+        for (int k = 0; k < nkept; k++) keptProxy |= kept[k].proxy;
+        long wait = nparked ? parkCheckMs : keptProxy ? widgetCheckMs : nkept ? waitIdleMs : waitIdleMs - (nowMs() - lastMsg);
         for (int k = 0; k < nheld; k++)
             if (held[k].releaseMs - nowMs() < wait) wait = held[k].releaseMs - nowMs();
         if (wait < 0) wait = 0;
@@ -223,21 +289,26 @@ __attribute__((constructor)) static void start(void) {
         // Wait for a message anywhere in the set without taking it.
         kern_return_t kr = mach_msg(&h, MACH_RCV_MSG | MACH_RCV_LARGE | MACH_RCV_TIMEOUT, 0, 0, set, (mach_msg_timeout_t)wait, MACH_PORT_NULL);
         release(0);
-        // A parked proxy's request is served once an app it may be asking for runs.
+        failRequests();
+        dropKept(0);
+        // A waiting proxy's request is served once an app it may be asking for runs (or its widget is placed).
         char appPath[4096];
-        pid_t appPid = nparked ? wantedApp(appPath, sizeof appPath) : 0;
-        if (appPid > 0) {
-            logf_("started for %s (via %s)", appPath, proxies);
+        int check = nparked || (keptProxy && nowMs() - widgetCheck >= widgetCheckMs);
+        if (check) widgetCheck = nowMs();
+        pid_t appPid = check ? wantedApp(appPath, sizeof appPath) : 0;
+        if (appPid != 0) {
+            logf_("started for %s (via %s)", appPid > 0 ? appPath : "a widget on the Home Screen", proxies);
             recordStarted(myCats);
-            parentPid = appPid, snprintf(parentPath, sizeof parentPath, "%s", appPath);
+            if (appPid > 0) parentPid = appPid, snprintf(parentPath, sizeof parentPath, "%s", appPath);
             release(1);
+            dropKept(1);
             handOver(set, ports, n);
             failParked(parked, nparked);
             return;
         }
         if (kr == MACH_RCV_TIMED_OUT) {
             // launchd runs the job again on the next message; a parked request keeps the gate waiting.
-            if (!nheld && !nparked && nowMs() - lastMsg >= waitIdleMs) exit(0);
+            if (!nheld && !nparked && !nkept && nowMs() - lastMsg >= waitIdleMs) exit(0);
             continue;
         }
         lastMsg = nowMs();
@@ -264,6 +335,7 @@ __attribute__((constructor)) static void start(void) {
                 recordStarted(myCats);
                 if (wanted > 0) parentPid = wanted, snprintf(parentPath, sizeof parentPath, "%s", want);
                 release(1);
+                dropKept(1);
                 handOver(set, ports, n);
                 failParked(parked, nparked);
                 return;
@@ -289,12 +361,13 @@ __attribute__((constructor)) static void start(void) {
                 if (dep || screen) parentPid = pid, snprintf(parentPath, sizeof parentPath, "%s", path);
                 else starterPid = pid, snprintf(starterPath, sizeof starterPath, "%s", path);
                 release(1);
+                dropKept(1);
                 handOver(set, ports, n);
                 failParked(parked, nparked);
                 return;
             }
-            // Anyone else is refused, as if the daemon were disabled; a client retrying in a tight loop
-            // has its messages held a moment first, so it cannot spin the CPU.
+            // Anyone else is refused, as if the daemon were disabled; a client retrying in a tight loop has
+            // its connection kept open unanswered, or a message that opens none held a moment first.
             struct client *c = track(pid, time(0));
             int looping = c->denies > loopDenies;
             if (c->denies <= 1 || (looping && !c->logged)) logf_("refused %s (%s)", path, looping ? "retrying, slowed down" : names[k]);
@@ -305,7 +378,9 @@ __attribute__((constructor)) static void start(void) {
                 free(m);
                 continue;
             }
-            if (looping && nheld < maxHeld) {
+            if (looping && keep(m, set, proxy)) {
+                failRequests();
+            } else if (looping && nheld < maxHeld) {
                 held[nheld++] = (struct held){m, nowMs() + holdMs};
             } else {
                 mach_msg_destroy(m);
