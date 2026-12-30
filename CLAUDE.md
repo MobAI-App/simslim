@@ -174,9 +174,12 @@ growing reconnect backoff that drops the app's request, so its message is parked
 until an installed app with `aps-environment` runs; at hand-over the held request fails once, and the proxy
 reconnects 0.1 s later to the daemon now serving. apsd then
 starts with that app as its parent and lives as long as it, plus `--idle`. chronod's proxies (SpringBoard,
-the widget renderer) are refused instead, as they ask again every few seconds, until an installed app with a
+the widget renderer) are refused instead, and the gate looks once a second while one waits on a kept connection, until an installed app with a
 WidgetKit extension runs or has a widget in SpringBoard's `IconState.plist`; the same test keeps chronod up,
-so start and idle exit never loop. The library links CoreFoundation to read those plists. An open job (every other on-demand job with `EnablePressuredExit`)
+so start and idle exit never loop. A refusal reaches the caller as an interrupted connection, as if the daemon had crashed, so one
+that keeps a listening connection (`sharingd`, `locationd` to rapportd) reconnects at once and for ever. After `loopDenies`
+refusals `keep` holds its connection open instead, with nothing to retry; a request on it that wants a reply still fails
+after `holdMs`, so no caller blocks for long, and a hand-over closes the kept ones so they reconnect to the daemon. The library links CoreFoundation to read those plists. An open job (every other on-demand job with `EnablePressuredExit`)
 starts for anyone, and so does a slimmed one in `autoOpen` (`swcd`, which the install of an app starts to
 register its universal links). Either way the daemon exits after `--idle` (30s) with no app request and no open
 app connection, which the library sees by interposing `xpc_connection_set_event_handler`; it also
