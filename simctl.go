@@ -309,13 +309,24 @@ func RenameDevice(ctx context.Context, udid, name string) error {
 	return err
 }
 
+// EraseDevice erases the device's data. launchd's overrides survive that, so the ones `simslim auto` made are undone.
 func EraseDevice(ctx context.Context, udid string) error {
+	d, err := FindDevice(ctx, udid, "")
+	if err != nil {
+		return err
+	}
 	set, _, err := shutdownIfBooted(ctx, udid)
 	if err != nil {
 		return err
 	}
-	_, err = xcrun(ctx, simctlArgs(set, "erase", udid)...)
-	return err
+	st, autoErr := readAutoState(d)
+	if _, err = xcrun(ctx, simctlArgs(set, "erase", udid)...); err != nil {
+		return err
+	}
+	if autoErr == nil {
+		return writeDisabledStore(udid, nil, st.Disabled)
+	}
+	return repairErasedAuto(ctx, set, udid)
 }
 
 func DeleteDevice(ctx context.Context, udid string) error {
@@ -330,6 +341,7 @@ func DeleteDevice(ctx context.Context, udid string) error {
 // bootAndWait boots the device (tolerating an already-booted one) and blocks on
 // bootstatus until its services are ready.
 func BootAndWait(ctx context.Context, set, udid string) error {
+	_ = repairErasedAuto(ctx, set, udid) // best effort: the store is a private CoreSimulator detail
 	out, err := exec.CommandContext(ctx, "xcrun", simctlArgs(set, "boot", udid)...).CombinedOutput()
 	if err != nil {
 		msg := strings.TrimSpace(string(out))

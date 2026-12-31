@@ -247,6 +247,7 @@ func EnableSlimNoBoot(ctx context.Context, set, udid string, p Profile, report R
 	if AutoEnabled(d) {
 		return false, ErrAutoEnabled
 	}
+	_ = repairErasedAuto(ctx, d.Set, udid) // best effort, as in BootAndWait
 	current, err := readDisabledStore(udid)
 	if err != nil {
 		return false, err

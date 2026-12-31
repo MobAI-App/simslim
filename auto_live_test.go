@@ -59,7 +59,7 @@ func TestEnableServicesStartsOnDemandServicesForThisBoot(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(f.dis, "com.apple.cloudd")); err != nil {
 				t.Error("cloudd lost its disable override: it would start next to its on-demand job at the next boot")
 			}
-			if _, err := os.Stat(filepath.Join(f.loaded, autoJobPrefix+"com.example.open")); err != nil {
+			if _, err := os.Stat(filepath.Join(f.loaded, autoJobPrefix+"com.apple.containermanagerd")); err != nil {
 				t.Error("an on-demand job outside the category was unloaded")
 			}
 			if !bytes.Equal(before, autoFiles(t, s)) {
