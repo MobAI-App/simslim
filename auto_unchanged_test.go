@@ -10,13 +10,13 @@ import (
 	"time"
 )
 
-// stockFake is a booted stock simulator whose runtime has cloudd, which auto slims, and an on-demand com.example.open.
+// stockFake is a booted stock simulator whose runtime has cloudd, which auto slims, and an on-demand com.apple.containermanagerd.
 func stockFake(t *testing.T) (batchFake, *autoSetup) {
 	t.Helper()
 	needPlutil(t)
 	useTestCategories(t)
 	useTempStoreRoot(t)
-	f := newBatchFake(t, "iOS-26-5", []string{"com.apple.cloudd", "com.example.open"}, "")
+	f := newBatchFake(t, "iOS-26-5", []string{"com.apple.cloudd", "com.apple.containermanagerd"}, "")
 	t.Setenv("FAKE_DATA", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 	saved := compileAutoLib
@@ -28,7 +28,7 @@ func stockFake(t *testing.T) (batchFake, *autoSetup) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, l := range []string{"com.apple.cloudd", "com.example.open"} {
+	for _, l := range []string{"com.apple.cloudd", "com.apple.containermanagerd"} {
 		j := job(l, map[string]any{"MachServices": map[string]any{l: true}, "EnablePressuredExit": true})
 		if err := os.WriteFile(filepath.Join(root, l+".plist"), encodePlist(j), 0o644); err != nil {
 			t.Fatal(err)
@@ -52,7 +52,7 @@ func autoFake(t *testing.T) (batchFake, *autoSetup) {
 	if err := s.write(); err != nil {
 		t.Fatal(err)
 	}
-	disabled := append(sortedLabels(Profile{}.Desired()), "com.example.open")
+	disabled := append(sortedLabels(Profile{}.Desired()), "com.apple.containermanagerd")
 	f.slimmed(t, disabled...)
 	if err := writeDisabledStore(f.udid, disabled, nil); err != nil {
 		t.Fatal(err)
@@ -112,7 +112,7 @@ func TestAutoInstalledNoticesEveryDifference(t *testing.T) {
 			return errors.Join(os.Remove(filepath.Join(f.loaded, s.state.Jobs[0])), os.Remove(filepath.Join(f.loaded, s.state.Jobs[1])))
 		}},
 		{name: "a replaced job enabled again", change: func(f batchFake, _ *autoSetup) error {
-			return os.Remove(filepath.Join(f.dis, "com.example.open"))
+			return os.Remove(filepath.Join(f.dis, "com.apple.containermanagerd"))
 		}},
 		{name: "a slimmed job enabled again while off", state: "Shutdown", change: func(f batchFake, _ *autoSetup) error {
 			return writeDisabledStore(f.udid, nil, []string{"com.apple.cloudd"})
@@ -148,12 +148,12 @@ func TestAutoInstalledNoticesEveryDifference(t *testing.T) {
 
 func TestEnableAutoNoRebootSwapsTheJobsLive(t *testing.T) {
 	f, s := stockFake(t)
-	t.Setenv("FAKE_SYSTEM", "*com.example.open")
+	t.Setenv("FAKE_SYSTEM", "*com.apple.containermanagerd")
 	res, err := EnableAutoNoReboot(context.Background(), "default", f.udid, Profile{}, DefaultAutoIdle, nil)
 	if err != nil || !res.Changed || res.Slimmed != 1 || res.OnDemand != 1 {
 		t.Fatalf("EnableAutoNoReboot = %+v, %v; want changed with one slimmed and one on demand", res, err)
 	}
-	f.assertStopped(t, []string{"com.apple.cloudd", "com.example.open"})
+	f.assertStopped(t, []string{"com.apple.cloudd", "com.apple.containermanagerd"})
 	f.assertEnabled(t, s.state.Jobs, s.state.Jobs...)
 	for _, call := range xcrunCalls(t, f.log) {
 		if strings.Contains(call, "shutdown") {
@@ -170,7 +170,7 @@ func TestEnableAutoNoRebootSwapsTheJobsLive(t *testing.T) {
 
 func TestEnableAutoNoRebootGoesBackToPlainSlim(t *testing.T) {
 	f, s := stockFake(t)
-	t.Setenv("FAKE_SYSTEM", "*com.example.open")
+	t.Setenv("FAKE_SYSTEM", "*com.apple.containermanagerd")
 	if err := os.WriteFile(f.noload, []byte(s.state.Jobs[0]+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func TestEnableAutoNoRebootGoesBackToPlainSlim(t *testing.T) {
 		t.Fatalf("err = %v, want the plain slim fallback", err)
 	}
 	f.assertStopped(t, []string{"com.apple.cloudd"})
-	f.assertEnabled(t, []string{"com.example.open"}, "com.example.open")
+	f.assertEnabled(t, []string{"com.apple.containermanagerd"}, "com.apple.containermanagerd")
 	if AutoEnabled(s.d) {
 		t.Error("auto's files are still on the device")
 	}
@@ -187,5 +187,51 @@ func TestEnableAutoNoRebootGoesBackToPlainSlim(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(f.loaded, l)); err == nil {
 			t.Errorf("%s is still loaded", l)
 		}
+	}
+}
+
+func TestAnErasedAutoDeviceGetsItsJobsBack(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name  string
+		erase func(f batchFake, s *autoSetup) error
+		want  bool // com.apple.containermanagerd is enabled again
+	}{
+		{"simslim erase", func(f batchFake, _ *autoSetup) error { return EraseDevice(ctx, f.udid) }, true},
+		{"another erase, then a boot", func(f batchFake, s *autoSetup) error {
+			return errors.Join(os.RemoveAll(autoDir(s.d)), BootAndWait(ctx, "default", f.udid))
+		}, true},
+		{"a boot of a device that still has auto", func(f batchFake, _ *autoSetup) error {
+			return BootAndWait(ctx, "default", f.udid)
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, s := autoFake(t)
+			t.Setenv("FAKE_STATE", "Shutdown")
+			if err := tc.erase(f, s); err != nil {
+				t.Fatal(err)
+			}
+			disabled, err := readDisabledStore(f.udid)
+			if err != nil || disabled["com.apple.containermanagerd"] == tc.want {
+				t.Errorf("com.apple.containermanagerd disabled = %v, %v; want enabled again: %v", disabled["com.apple.containermanagerd"], err, tc.want)
+			}
+			if !disabled["com.apple.cloudd"] {
+				t.Error("cloudd is enabled; an erase leaves a slim device slim")
+			}
+		})
+	}
+}
+
+func TestJobsDisabledByHandStayDisabled(t *testing.T) {
+	f, s := stockFake(t)
+	t.Setenv("FAKE_STATE", "Shutdown")
+	if err := writeDisabledStore(f.udid, []string{"com.example.byhand"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := BootAndWait(context.Background(), s.d.Set, f.udid); err != nil {
+		t.Fatal(err)
+	}
+	if disabled, err := readDisabledStore(f.udid); err != nil || !disabled["com.example.byhand"] {
+		t.Errorf("disabled = %v, %v; want com.example.byhand left alone", disabled, err)
 	}
 }

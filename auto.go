@@ -154,6 +154,9 @@ func EnableAuto(ctx context.Context, set, udid string, p Profile, idle time.Dura
 		if err := shutDownForAuto(ctx, d, report); err != nil {
 			return res, err
 		}
+		if err := repairErasedAuto(ctx, d.Set, udid); err != nil {
+			return res, err
+		}
 		entries, err := readStoreEntries(udid)
 		if err != nil {
 			return res, err
@@ -655,6 +658,36 @@ func clearAuto(d Device, st autoState) error {
 // nothing has when an app first asks, and siriactionsd then answers with an error.
 func makeServiceDirs(d Device) error {
 	return os.MkdirAll(filepath.Join(d.DataPath, "Library", "Shortcuts"), 0o755)
+}
+
+// repairErasedAuto re-enables the jobs auto disabled on a device that was erased since: an erase deletes auto's
+// replacements and its record but not launchd's overrides, and without those jobs the device never finishes booting.
+func repairErasedAuto(ctx context.Context, set, udid string) error {
+	disabled, err := readDisabledStore(udid)
+	if err != nil {
+		return err
+	}
+	if !disabled["com.apple.containermanagerd"] { // only auto turns it off: no device boots without it
+		return nil
+	}
+	d, err := FindDevice(ctx, udid, set)
+	if err != nil || d.DataPath == "" || d.PlatformName() != "iOS" {
+		return err
+	}
+	if _, err := os.Stat(autoDir(d)); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	root, err := runtimeRoot(ctx, d.RuntimeID)
+	if err != nil {
+		return err
+	}
+	jobs, _ := readJobs(ctx, root)
+	open := planAuto(jobs, SlimmableSet(), func(string) bool { return false }).open
+	left := slices.DeleteFunc(slices.Clone(open), func(l string) bool { return !disabled[l] })
+	if err := shutDownForAuto(ctx, d, nil); err != nil {
+		return err
+	}
+	return writeDisabledStore(udid, nil, left)
 }
 
 func shutDownForAuto(ctx context.Context, d Device, report Reporter) error {

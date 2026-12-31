@@ -193,6 +193,10 @@ the one exception to "only managed labels are mutated"**: auto disables the unma
 it replaces, listed in `data/Library/simslim/auto.json` before boot, so `auto off`, `on`, `off`
 (`ensureDevice` removes auto unless asked to keep it) and a failed setup restore exactly those. `makeServiceDirs` creates the folder `siriactionsd`
 needs for its database, which only a stock boot makes.
+An erase deletes the replacements and `auto.json` but not launchd's overrides, and without the unmanaged jobs
+(`containermanagerd`, `installd`) the device never finishes booting. `EraseDevice` undoes them from `auto.json`; after any
+other erase `repairErasedAuto`, which `BootAndWait` calls, finds them itself: `containermanagerd`
+is disabled and there is no auto folder (a stock store disables nothing). A boot without simslim still hangs.
 A `simslim clone` keeps auto (`restoreCloneProfile`): the clone's job plists are already rebased to its
 UDID, so `carryAutoToClone` writes those disables to the clone's store, clears the source's boot files
 (`started/`, `ready`, the log), and the clone is checked with `checkAuto`. Auto state that is unreadable or

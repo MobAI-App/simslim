@@ -98,7 +98,7 @@ case "$1 $2 $3" in
   "simctl list devices")  printf '{"devices":{"com.apple.CoreSimulator.SimRuntime.%s":[{"udid":"%s","name":"Batch","state":"%s","isAvailable":true,"dataPath":"%s"}]}}\n' "$FAKE_RUNTIME" "$FAKE_UDID" "${FAKE_STATE:-Booted}" "${FAKE_DATA:-/tmp/batch}"; exit 0 ;;
 esac
 case "$1 $2" in
-  "simctl boot"|"simctl bootstatus") exit 0 ;;
+  "simctl boot"|"simctl bootstatus"|"simctl erase") exit 0 ;;
   "simctl spawn")
     shift 3
     n=$(cat "$FAKE_TEARDOWN" 2>/dev/null || echo 0)
