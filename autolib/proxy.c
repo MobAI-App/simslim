@@ -11,13 +11,13 @@
 #include <unistd.h>
 #include "auto.h"
 
-char proxies[1024];
+char proxies[1024], callers[1024];
 int widgets; // a proxy asks for widgets (chronod); otherwise for push (apsd)
 
-// A proxy's path ends in one of proxies.
-int isProxy(const char *path) {
+// endsInOne reports whether path ends in one of the comma-separated list.
+static int endsInOne(const char *list, const char *path) {
     size_t n = strlen(path);
-    for (const char *p = proxies; *p;) {
+    for (const char *p = list; *p;) {
         const char *e = strchr(p, ',');
         size_t k = e ? (size_t)(e - p) : strlen(p);
         if (k && n >= k && strncmp(path + n - k, p, k) == 0) return 1;
@@ -26,6 +26,11 @@ int isProxy(const char *path) {
     }
     return 0;
 }
+
+int isProxy(const char *path) { return endsInOne(proxies, path); }
+
+// A caller is a system process the daemon starts for, as for an app.
+int isCaller(const char *path) { return endsInOne(callers, path); }
 
 // hasPush reports whether an app binary carries the aps-environment entitlement.
 static int hasPush(const char *path) {

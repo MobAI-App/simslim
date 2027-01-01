@@ -35,9 +35,10 @@ int isAppPid(pid_t pid);
 void *idleWatch(void *arg);
 
 // proxy.c
-extern char proxies[1024];
+extern char proxies[1024], callers[1024];
 extern int widgets;
-int isProxy(const char *path);
+int isProxy(const char *path); // its path ends in one of proxies
+int isCaller(const char *path);
 pid_t wantedApp(char *path, size_t n);
 int isAppScreen(pid_t pid, const char *path);
 

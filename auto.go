@@ -98,6 +98,11 @@ var autoProxies = map[string][]string{
 	"com.apple.chronod": {"/SpringBoard.app/SpringBoard", "/WidgetRenderer_Default.app/WidgetRenderer_Default"},
 }
 
+// autoCallers names the system processes a slimmed daemon starts for, as for an app, and runs as long as:
+// liveactivitiesd asks apsd for a Live Activity's push token. Refused, it loses the request; made to wait, it
+// blocks, and every app launch with it.
+var autoCallers = map[string][]string{"com.apple.apsd": {"/SessionCore.framework/Support/liveactivitiesd"}}
+
 // autoWidgetProxied are the daemons whose proxies ask for widgets rather than push.
 var autoWidgetProxied = map[string]bool{"com.apple.chronod": true}
 
@@ -902,6 +907,9 @@ func (e autoEnv) job(j autoJob) map[string]any {
 		if autoWidgetProxied[j.label] {
 			env["SIMSLIM_AUTO_PROXY_WIDGETS"] = "1"
 		}
+	}
+	if c := autoCallers[j.label]; len(c) > 0 && !j.open {
+		env["SIMSLIM_AUTO_CALLERS"] = strings.Join(c, ",")
 	}
 	out["EnvironmentVariables"] = env
 	out["Label"] = autoJobPrefix + j.label
