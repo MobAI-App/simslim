@@ -173,7 +173,9 @@ category, or a system screen the app opened, `isAppScreen`: the photo picker is 
 growing reconnect backoff that drops the app's request, so its message is parked (taken off the port and held, so the senders behind it are still refused)
 until an installed app with `aps-environment` runs; at hand-over the held request fails once, and the proxy
 reconnects 0.1 s later to the daemon now serving. apsd then
-starts with that app as its parent and lives as long as it, plus `--idle`. chronod's proxies (SpringBoard,
+starts with that app as its parent and lives as long as it, plus `--idle`. `liveactivitiesd`, which asks apsd for a Live Activity's push token, is in
+`autoCallers` instead: apsd starts for it as for an app and lives as long as it. Refused, it loses the token request, and parked,
+it blocks, and SpringBoard's app launches with it. chronod's proxies (SpringBoard,
 the widget renderer) are refused instead, and the gate looks once a second while one waits on a kept connection, until an installed app with a
 WidgetKit extension runs or has a widget in SpringBoard's `IconState.plist`; the same test keeps chronod up,
 so start and idle exit never loop. A refusal reaches the caller as an interrupted connection, as if the daemon had crashed, so one

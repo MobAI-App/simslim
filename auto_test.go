@@ -124,6 +124,9 @@ func TestAutoJobReplacesTheRuntimeJob(t *testing.T) {
 	if aps["SIMSLIM_AUTO_PROXIES"] != "/SpringBoard.app/SpringBoard" {
 		t.Errorf("apsd proxies = %v, want SpringBoard, which registers an app for push", aps["SIMSLIM_AUTO_PROXIES"])
 	}
+	if aps["SIMSLIM_AUTO_CALLERS"] != "/SessionCore.framework/Support/liveactivitiesd" {
+		t.Errorf("apsd callers = %v, want liveactivitiesd, which asks for a Live Activity's push token", aps["SIMSLIM_AUTO_CALLERS"])
+	}
 	if _, ok := aps["SIMSLIM_AUTO_PROXY_WIDGETS"]; ok {
 		t.Error("apsd's proxy asks for push, not widgets")
 	}

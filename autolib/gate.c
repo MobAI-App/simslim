@@ -245,6 +245,7 @@ __attribute__((constructor)) static void start(void) {
     idleLimit = atoi(getenv("SIMSLIM_AUTO_IDLE") ?: "0");
     open_ = getenv("SIMSLIM_AUTO_OPEN") != NULL;
     snprintf(proxies, sizeof proxies, "%s", getenv("SIMSLIM_AUTO_PROXIES") ?: "");
+    snprintf(callers, sizeof callers, "%s", getenv("SIMSLIM_AUTO_CALLERS") ?: "");
     // dir is the device's data/Library/simslim; its installed apps are in data/Containers/Bundle/Application.
     char data[1024];
     if (!realpath(dir, data)) snprintf(data, sizeof data, "%s", dir);
@@ -354,11 +355,12 @@ __attribute__((constructor)) static void start(void) {
             }
             int app = isApp(path) || isTool(path);
             int dep = !app && startedFor(pid, path, theirCats, sizeof theirCats) && sharedCats(theirCats, myCats, via, sizeof via);
-            int screen = !app && !dep && isAppScreen(pid, path);
-            if (app || dep || screen) {
+            int caller = !app && !dep && isCaller(path);
+            int screen = !app && !dep && !caller && isAppScreen(pid, path);
+            if (app || dep || caller || screen) {
                 logf_("started for %s (%s)", path, names[k]);
                 recordStarted(dep ? via : myCats);
-                if (dep || screen) parentPid = pid, snprintf(parentPath, sizeof parentPath, "%s", path);
+                if (dep || caller || screen) parentPid = pid, snprintf(parentPath, sizeof parentPath, "%s", path);
                 else starterPid = pid, snprintf(starterPath, sizeof starterPath, "%s", path);
                 release(1);
                 dropKept(1);
