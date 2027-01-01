@@ -417,6 +417,9 @@ What to expect:
   seconds after neither is true. Built-in widgets render while it runs. The
   widget gallery lists an app's widgets while the app runs, in the background
   is enough; Lock Screen widgets work only while their app runs.
+- Live Activities work too: their service starts at boot and whenever something
+  asks it, built-in apps included, and stops 30 seconds after its last use. An
+  activity stays on screen when it does.
 - Services the runtime keeps running, and the few that wedge a simulator when
   they are missing, are left as they are. So are the services the runtime never
   stops when idle (no `EnablePressuredExit`), such as VoiceOver, the keyboard,

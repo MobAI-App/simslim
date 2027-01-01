@@ -86,8 +86,9 @@ var autoKept = map[string]bool{
 }
 
 // autoOpen are slimmed daemons that start for anyone and keep their launch events, stopping when idle: swcd
-// registers an app's universal links when the app is installed, which no app asks for.
-var autoOpen = map[string]bool{"com.apple.swcd": true}
+// registers an app's universal links when the app is installed, which no app asks for, and SpringBoard
+// asks liveactivitiesd for Live Activities once at boot and, if refused, never shows one.
+var autoOpen = map[string]bool{"com.apple.swcd": true, "com.apple.liveactivitiesd": true}
 
 // autoProxies names the system processes that ask a slimmed daemon on an app's behalf: SpringBoard registers
 // apps for push with apsd, and SpringBoard and the widget renderer ask chronod for widgets. The daemon starts
